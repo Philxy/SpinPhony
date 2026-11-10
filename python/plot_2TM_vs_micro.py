@@ -175,6 +175,48 @@ def main():
 
     if a.only_T:
         return
+    # ------------------------------------------------------------------ figure: temperatures, magnetization and chemical potential on one time axis
+    # magnetization: 2TM column M/M0 (recovery, 0 at t = 0); microscopic: dM/M0 = -(N_mag(t) - N_mag(0)) / N_modes from the magnon number, which the
+    # number-conserving scattering keeps exactly constant
+    fig3, ax3 = plt.subplots(3, 1, figsize=(width_in, 12.5 / 2.54), sharex=True, gridspec_kw=dict(height_ratios=[3.0, 1.5, 1.3], hspace=0.08))
+    ax3[0].plot(tm["Time(ps)"], tm["Tm(K)"], ls="--", color=MAG, lw=1.2, dashes=(4, 2), label=r"$T_{\mathrm{m}}$ (2TM)", zorder=3)
+    ax3[0].plot(tm["Time(ps)"], tm["Tp(K)"], ls="--", color=PH, lw=1.2, dashes=(4, 2), label=r"$T_{\mathrm{p}}$ (2TM)", zorder=3)
+    ax3[1].plot(tm["Time(ps)"], tm["M/M0"], ls="--", color="k", lw=1.2, dashes=(4, 2), zorder=3)
+    for k, (o, ls, lw, al) in enumerate(micro_runs):
+        lab = a.labels[k] if a.labels and k < len(a.labels) else ("micro" if len(micro_runs) == 1 else f"micro {k + 1}")
+        run = a.micro[k]
+        nq = None
+        pf = os.path.join(run, "params.txt")
+        if os.path.exists(pf):
+            for line in open(pf):
+                if line.startswith("N="):
+                    nq = int(line.strip().split("=")[1]) ** 3
+        ax3[0].plot(o.Time_ps, o.T_mag_fit_K, ls=ls, color=MAG, lw=lw, alpha=al, label=rf"$T_{{\mathrm{{m}}}}$ ({lab})", zorder=4)
+        ax3[0].plot(o.Time_ps, o.T_phon_fit_K, ls=ls, color=PH, lw=lw, alpha=al, label=rf"$T_{{\mathrm{{p}}}}$ ({lab})", zorder=4)
+        if nq:
+            ax3[1].plot(o.Time_ps, -(o.N_mag - o.N_mag.iloc[0]) / nq, ls=ls, color="k", lw=lw, alpha=al, zorder=4)
+            print(f"micro run {k + 1}: max |dM/M0| from the magnon number = {np.abs(-(o.N_mag - o.N_mag.iloc[0]) / nq).max():.2e}")
+        ax3[2].plot(o.Time_ps, o.mu_mag_meV, ls=ls, color=MAG, lw=lw, alpha=al, zorder=4)
+    ax3[0].set_ylabel(r"Temperature $T$ (K)")
+    ax3[1].set_ylabel(r"$\Delta M/M_0$")
+    ax3[1].axhline(0, color="0.7", lw=0.5, zorder=0)
+    ax3[2].set_ylabel(r"$\mu_{\mathrm{m}}$ (meV)")
+    ax3[2].set_xlabel(r"Time $t$ (ps)")
+    ax3[0].legend(frameon=False, loc="upper right", handlelength=1.6, handletextpad=0.4, labelspacing=0.25, borderaxespad=0.35)
+    ax3[1].text(0.97, 0.5, "dashed: 2TM\nsolid: micro", transform=ax3[1].transAxes, ha="right", va="center", fontsize=6.5, linespacing=1.3)
+    for letter, t in zip("abc", ax3):
+        t.text(0.03, 0.93, f"({letter})", transform=t.transAxes, va="top", ha="left")
+        if a.logt:
+            t.set_xscale("log"); t.set_xlim(0.5, None)
+        else:
+            t.set_xlim(0, None)
+    fig3.tight_layout(pad=0.2)
+    base3 = os.path.join(a.out, "temperature_magnetization_mu_2TM_vs_micro" + ("_logt" if a.logt else ""))
+    fig3.savefig(base3 + ".pdf", format="pdf")
+    fig3.savefig(base3 + ".png", dpi=600)
+    plt.close(fig3)
+    print(f"Successfully wrote {base3}.pdf and {base3}.png")
+
     # ------------------------------------------------------------------ separate figure: energy conservation
     # (a) energy fractions E_m/E_tot (left axis) and E_p/E_tot (right axis, they add up to one), (b) total energy in a.u. (normalised to t = 0)
     fig2, (axa, axt) = plt.subplots(2, 1, figsize=(width_in, 8.5 / 2.54), sharex=True, gridspec_kw=dict(height_ratios=[1.5, 1.0], hspace=0.08))
