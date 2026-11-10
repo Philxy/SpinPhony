@@ -2,7 +2,7 @@
 Mode-resolved temperatures of the bare dynamics (needs occupation_snapshots_bare.npz, written by SpinPhony.py with --snapshots K), PRB style
 (python/pub_style.py, the style of the G_mp temperature plot).
 
-    python python/plot_mode_temperatures.py RUN_DIR [--compare OTHER_RUN_DIR] [--times 0 1 5 20 100 250] [--offset 30] [--out DIR]
+    python python/plot_mode_temperatures.py RUN_DIR [--compare OTHER_RUN_DIR] [--times 0 1 5 20 100 250] [--curve_fraction 0.2] [--out DIR]
 
 Mode temperature  T_mode = E / (k_B ln(1 + 1/n))  from the occupation n of the mode alone, i.e. the effective temperature for mu = 0 (the magnon
 chemical potential is NOT included; low-energy magnons therefore come out too hot while mu grows). Gamma and modes below 0.2 meV are excluded.
@@ -11,7 +11,7 @@ Figures (in --out, default RUN_DIR/figures_modeT):
                          mode temperatures; with --compare the second run dashed
   mode_T_vs_E_magnons / mode_T_vs_E_phonons   every mode as a dot, energy vs T_mode, one wide panel per time, stacked, shared axes
   mode_T_band_magnons    magnon band along Gamma-H-N-Gamma-P-H as a line coloured by the local mode temperature, one curve per time (cubic interpolation of the grid onto the exact path) stacked with an
-                         energy offset (--offset meV per time step), labelled with the time
+                         scaled so that one curve takes --curve_fraction of the plot height, labelled with the time
 """
 import argparse
 import itertools
@@ -33,7 +33,9 @@ ap.add_argument("run")
 ap.add_argument("--compare", default=None)
 ap.add_argument("--times", type=float, nargs="+", default=[0, 1, 5, 20, 100, 250])
 ap.add_argument("--out", default=None)
-ap.add_argument("--offset", type=float, default=30.0, help="energy offset between the stacked band curves (meV)")
+ap.add_argument("--curve_fraction", type=float, default=0.2,
+                help="fraction of the total plot height taken by ONE band curve (0.25 = a quarter, 1/n_times = no overlap); the energy of each curve is "
+                     "scaled to that height and the curves are stacked with equal spacing")
 ap.add_argument("--ymax", type=float, default=None, help="upper limit of the histogram counts (default per panel: 1.15 x the tallest t > 0 histogram bin)")
 ap.add_argument("--npath", type=int, default=160, help="points per path segment of the interpolated band curves")
 ap.add_argument("--interp_order", type=int, default=3, help="spline order of the interpolation of E and T_mode on the path (1 = linear, 3 = cubic)")
@@ -221,11 +223,13 @@ Tpath = np.concatenate([Tdense[i] for i in sel])
 vlo, vhi = np.nanpercentile(Tpath, 1), min(np.nanpercentile(Tpath, 99.5), 1.08 * max(float(Z['T_mag_init']), float(Z['T_phon_init'])))   # hot low-energy tail saturates
 norm = Normalize(vmin=vlo, vmax=vhi)
 n = len(sel)
+Emax = float(np.nanmax(Edense))
+step = (1.0 / a.curve_fraction - 1.0) / max(1, len(sel) - 1)            # spacing between the curves in units of one curve height
 fig, ax = plt.subplots(figsize=(9/2.52, 12/2.52))
 lc_last = None
 for j in reversed(range(n)):                                       # later times first (behind), earlier times in front
-    off = j * a.offset
-    y = Edense + off
+    off = j * step
+    y = Edense / Emax + off
     Tj = Tdense[sel[j]]
     pts = np.column_stack([xs, y])
     segs = np.stack([pts[:-1], pts[1:]], axis=1)
@@ -234,9 +238,9 @@ for j in reversed(range(n)):                                       # later times
     lc = LineCollection(segs[ok], cmap="coolwarm", norm=norm, linewidths=1.3, zorder=3 + (n - j))
     lc.set_array(Tseg[ok])
     ax.add_collection(lc); lc_last = lc
-    ax.text(-0.012 * x0, off + float(Edense[0]), tag(Z, sel[j]), fontsize=7, va="center", ha="right", clip_on=False)      # time at the start of each curve
+    ax.text(-0.012 * x0, off + float(Edense[0]) / Emax, tag(Z, sel[j]), fontsize=7, va="center", ha="right", clip_on=False)      # time at the start of each curve
 ax.set_xlim(0, x0)
-ax.set_ylim(-0.03 * Em.max(), Em.max() * 1.03 + (n - 1) * a.offset)
+ax.set_ylim(-0.03, 1.03 + (n - 1) * step)
 ax.set_xticks([t for t, _ in ticks]); ax.set_xticklabels([nm for _, nm in ticks])
 for t, _ in ticks[1:-1]:
     ax.axvline(t, color="0.75", lw=0.5, zorder=0)
