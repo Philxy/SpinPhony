@@ -81,8 +81,8 @@ def main():
         fig, ax = plt.subplots(figsize=(width_in, height_in))
         axs = [ax]
     else:
-        # (a) temperatures, (b) energy fractions E_m/E_tot and E_p/E_tot, (c) magnon chemical potential; common time axis, different heights
-        fig, axs = plt.subplots(3, 1, figsize=(width_in, 13.0 / 2.54), sharex=True, gridspec_kw=dict(height_ratios=[3.0, 1.7, 1.3], hspace=0.08))
+        # (a) temperatures, (b) magnon chemical potential; common time axis, different heights (the energy conservation is a separate figure)
+        fig, axs = plt.subplots(2, 1, figsize=(width_in, 9.5 / 2.54), sharex=True, gridspec_kw=dict(height_ratios=[3.0, 1.3], hspace=0.08))
         ax = axs[0]
     micro_runs = []
 
@@ -135,23 +135,11 @@ def main():
     print(f"2TM: t = {tm['Time(ps)'].iloc[-1]:g} ps  T_mag {tm['Tm(K)'].iloc[-1]:.1f} K  T_phon {tm['Tp(K)'].iloc[-1]:.1f} K")
 
     if not a.only_T:
-        # (b) energy fractions; they add up to one, so the magnons use the left and the phonons the right axis
-        axb, axp = axs[1], axs[1].twinx()
-        etot = tm["magnonEnergy(J)"] + tm["phononEnergy(J)"]
-        axb.plot(tm["Time(ps)"], tm["magnonEnergy(J)"] / etot, ls="--", color=MAG, lw=1.2, dashes=(4, 2), zorder=3)
-        axp.plot(tm["Time(ps)"], tm["phononEnergy(J)"] / etot, ls="--", color=PH, lw=1.2, dashes=(4, 2), zorder=3)
+        # (b) magnon chemical potential (microscopic dynamics only: the 2TM does not conserve the magnon number)
         for o, ls, lw, al in micro_runs:
-            axb.plot(o.Time_ps, o.E_mag_meV / o.E_tot_meV, ls=ls, color=MAG, lw=lw, alpha=al, zorder=4)
-            axp.plot(o.Time_ps, o.E_phon_meV / o.E_tot_meV, ls=ls, color=PH, lw=lw, alpha=al, zorder=4)
-        axb.set_ylabel(r"$E_{\mathrm{m}}/E_{\mathrm{tot}}$", color=MAG)
-        axp.set_ylabel(r"$E_{\mathrm{p}}/E_{\mathrm{tot}}$", color=PH)
-        axb.tick_params(axis="y", colors=MAG); axp.tick_params(axis="y", colors=PH)
-        axp.yaxis.set_minor_locator(ticker.AutoMinorLocator())
-        # (c) magnon chemical potential (microscopic dynamics only: the 2TM does not conserve the magnon number)
-        for o, ls, lw, al in micro_runs:
-            axs[2].plot(o.Time_ps, o.mu_mag_meV, ls=ls, color=MAG, lw=lw, alpha=al, zorder=4)
-        axs[2].set_ylabel(r"$\mu_{\mathrm{m}}$ (meV)")
-        for letter, t in zip("abc", axs):
+            axs[1].plot(o.Time_ps, o.mu_mag_meV, ls=ls, color=MAG, lw=lw, alpha=al, zorder=4)
+        axs[1].set_ylabel(r"$\mu_{\mathrm{m}}$ (meV)")
+        for letter, t in zip("ab", axs):
             t.text(0.03, 0.93, f"({letter})", transform=t.transAxes, va="top", ha="left")
 
     # Axes configuration & typography
@@ -179,11 +167,50 @@ def main():
     )
 
     fig.tight_layout(pad=0.2)
-    base = os.path.join(a.out, "temperature_2TM_vs_micro" + ("" if a.only_T else "_energy_mu") + ("_logt" if a.logt else ""))
+    base = os.path.join(a.out, "temperature_2TM_vs_micro" + ("" if a.only_T else "_mu") + ("_logt" if a.logt else ""))
     fig.savefig(base + ".pdf", format="pdf")
     fig.savefig(base + ".png", dpi=600)
     plt.close(fig)
     print(f"Successfully wrote {base}.pdf and {base}.png")
+
+    if a.only_T:
+        return
+    # ------------------------------------------------------------------ separate figure: energy conservation
+    # (a) energy fractions E_m/E_tot (left axis) and E_p/E_tot (right axis, they add up to one), (b) total energy in a.u. (normalised to t = 0)
+    fig2, (axa, axt) = plt.subplots(2, 1, figsize=(width_in, 8.5 / 2.54), sharex=True, gridspec_kw=dict(height_ratios=[1.5, 1.0], hspace=0.08))
+    axp = axa.twinx()
+    etot_tm = tm["magnonEnergy(J)"] + tm["phononEnergy(J)"]
+    axa.plot(tm["Time(ps)"], tm["magnonEnergy(J)"] / etot_tm, ls="--", color=MAG, lw=1.2, dashes=(4, 2), zorder=3)
+    axp.plot(tm["Time(ps)"], tm["phononEnergy(J)"] / etot_tm, ls="--", color=PH, lw=1.2, dashes=(4, 2), zorder=3)
+    axt.plot(tm["Time(ps)"], etot_tm / etot_tm.iloc[0], ls="--", color="k", lw=1.2, dashes=(4, 2), zorder=3, label="2TM")
+    for k, (o, ls, lw, al) in enumerate(micro_runs):
+        axa.plot(o.Time_ps, o.E_mag_meV / o.E_tot_meV, ls=ls, color=MAG, lw=lw, alpha=al, zorder=4)
+        axp.plot(o.Time_ps, o.E_phon_meV / o.E_tot_meV, ls=ls, color=PH, lw=lw, alpha=al, zorder=4)
+        axt.plot(o.Time_ps, o.E_tot_meV / o.E_tot_meV.iloc[0], ls=ls, color="k", lw=lw, alpha=al, zorder=4, label="micro" if len(micro_runs) == 1 else f"micro {k + 1}")
+        print(f"micro run {k + 1}: total energy change {100 * (o.E_tot_meV.iloc[-1] / o.E_tot_meV.iloc[0] - 1):+.3f} %")
+    print(f"2TM: total energy change {100 * (etot_tm.iloc[-1] / etot_tm.iloc[0] - 1):+.3f} %")
+    axa.set_ylabel(r"$E_{\mathrm{m}}/E_{\mathrm{tot}}$", color=MAG)
+    axp.set_ylabel(r"$E_{\mathrm{p}}/E_{\mathrm{tot}}$", color=PH)
+    axa.tick_params(axis="y", colors=MAG); axp.tick_params(axis="y", colors=PH)
+    axp.yaxis.set_minor_locator(ticker.AutoMinorLocator())
+    axt.set_ylabel(r"$E_{\mathrm{tot}}$ (a.u.)")
+    axt.ticklabel_format(axis="y", useOffset=False)          # plain numbers around 1 (no "+1" offset)
+    axt.set_ylim(0.99, 1.01)                                 # +-1 % around the initial energy: conservation is visible as a flat line
+    axt.set_xlabel(r"Time $t$ (ps)")
+    axt.legend(frameon=False, loc="best", handlelength=1.6, handletextpad=0.4, labelspacing=0.25)
+    for letter, t in zip("ab", (axa, axt)):
+        t.text(0.03, 0.93, f"({letter})", transform=t.transAxes, va="top", ha="left")
+    for t in (axa, axt):
+        if a.logt:
+            t.set_xscale("log"); t.set_xlim(0.5, None)
+        else:
+            t.set_xlim(0, None)
+    fig2.tight_layout(pad=0.2)
+    base2 = os.path.join(a.out, "energy_2TM_vs_micro" + ("_logt" if a.logt else ""))
+    fig2.savefig(base2 + ".pdf", format="pdf")
+    fig2.savefig(base2 + ".png", dpi=600)
+    plt.close(fig2)
+    print(f"Successfully wrote {base2}.pdf and {base2}.png")
 
 
 if __name__ == "__main__":
