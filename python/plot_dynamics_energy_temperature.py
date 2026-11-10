@@ -93,7 +93,7 @@ ax[0].set_ylabel("temperature (K)")
 ax[1].set_ylabel(r"$\mu_{mag}$ (meV)")
 tax(ax[1])
 ax[0].set_ylim(top=ax[0].get_ylim()[1] + 0.06 * (ax[0].get_ylim()[1] - ax[0].get_ylim()[0]))      # headroom for the panel letter
-ax[0].legend(frameon=False, loc="center left", bbox_to_anchor=(0.0, 0.40), fontsize=7)
+ax[1].legend(*ax[0].get_legend_handles_labels(), frameon=False, loc="lower right", fontsize=6.5, ncol=1, handlelength=2.2)      # free space of panel (b)
 for l, t in zip("ab", ax):
     t.text(0.03, 0.95 if l == "a" else 0.93, f"({l})", transform=t.transAxes, va="top")
 fig.tight_layout(pad=0.4, h_pad=0.4)
