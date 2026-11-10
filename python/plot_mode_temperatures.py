@@ -67,8 +67,33 @@ def pick(z, times):
     return out
 
 
-Z = load(a.run)
-Z2 = load(a.compare) if a.compare else None
+def resample(z, times):
+    """occupations at exactly the requested times: the snapshots are log-spaced in time, in between ln(n) of every mode is interpolated with a
+    monotone cubic (PCHIP) in t, so that round times (10, 25, 50, 100 ps ...) can be shown"""
+    from scipy.interpolate import PchipInterpolator
+    ts = z["time_ps"]
+    want = np.array(sorted(set(float(min(max(t, ts.min()), ts.max())) for t in times)))
+    if np.any(np.array(times) > ts.max() + 1e-9):
+        print(f"note: times beyond the last snapshot ({ts.max():g} ps) are clipped to it")
+    exact = {int(np.argmin(np.abs(ts - t))) for t in want if np.min(np.abs(ts - t)) < 1e-9}
+    new = dict(z)
+    for key in ("n_mag", "n_phon"):
+        arr = z[key].astype(np.float64)
+        lnn = np.log(np.maximum(arr, 1e-30))
+        f = PchipInterpolator(ts, lnn, axis=0)
+        res = np.exp(f(want))
+        res[:, (arr.max(axis=0) <= 0)] = 0.0                       # modes that are never occupied (excluded Gamma point)
+        for k, t in enumerate(want):
+            j = int(np.argmin(np.abs(ts - t)))
+            if abs(ts[j] - t) < 1e-9:
+                res[k] = arr[j]
+        new[key] = res.astype(np.float32)
+    new["time_ps"] = want
+    return new
+
+
+Z = resample(load(a.run), a.times)
+Z2 = resample(load(a.compare), a.times) if a.compare else None
 out = a.out or os.path.join(a.run, "figures_modeT")
 os.makedirs(out, exist_ok=True)
 sel = pick(Z, a.times)
@@ -225,7 +250,7 @@ norm = Normalize(vmin=vlo, vmax=vhi)
 n = len(sel)
 Emax = float(np.nanmax(Edense))
 step = (1.0 / a.curve_fraction - 1.0) / max(1, len(sel) - 1)            # spacing between the curves in units of one curve height
-fig, ax = plt.subplots(figsize=(9/2.52, 12/2.52))
+fig, ax = plt.subplots(figsize=(8/2.52, 8/2.52))
 lc_last = None
 for j in reversed(range(n)):                                       # later times first (behind), earlier times in front
     off = j * step
