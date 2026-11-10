@@ -234,13 +234,13 @@ for j in reversed(range(n)):                                       # later times
     lc = LineCollection(segs[ok], cmap="coolwarm", norm=norm, linewidths=1.3, zorder=3 + (n - j))
     lc.set_array(Tseg[ok])
     ax.add_collection(lc); lc_last = lc
-    ax.text(x0 * 1.01, off + float(Edense[-1]), tag(Z, sel[j]), fontsize=7, va="center", ha="left")
+    ax.text(-0.012 * x0, off + float(Edense[0]), tag(Z, sel[j]), fontsize=7, va="center", ha="right", clip_on=False)      # time at the start of each curve
 ax.set_xlim(0, x0)
 ax.set_ylim(-0.03 * Em.max(), Em.max() * 1.03 + (n - 1) * a.offset)
 ax.set_xticks([t for t, _ in ticks]); ax.set_xticklabels([nm for _, nm in ticks])
 for t, _ in ticks[1:-1]:
     ax.axvline(t, color="0.75", lw=0.5, zorder=0)
-ax.set_ylabel(f"magnon energy + {a.offset:g} meV $\\times$ time index (meV)")
+ax.set_yticks([])                                                  # the energy axis is offset per curve: no numbers, the time labels mark the curves
 cb = fig.colorbar(lc_last, ax=ax, pad=0.12, fraction=0.05)
 cb.set_label("mode temperature (K)", fontsize=9)
 cb.ax.tick_params(labelsize=7)
