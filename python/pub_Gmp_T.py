@@ -4,8 +4,8 @@ G_mp vs temperature of bcc Fe and fcc Ni in one PRB-style figure (linear tempera
     python python/pub_Gmp_T.py Outputs/convergence/<Tscan tag> [--out fig] [--linear_y] [--beaurepaire T:Gmin:Gmax[:label]]
 
 Reads the runs of a temperature scan (Submit_convergence/make_runs.py --temps ...), G_mp = (1/N) sum E gamma_mp dn_BE/dT over the phonon modes
-(magnon-phonon channel only, python/conv_common.py). --beaurepaire adds the experimental reference as a vertical bar at temperature T spanning
-Gmin..Gmax (W m^-3 K^-1).
+(magnon-phonon channel only, python/conv_common.py). --hline adds horizontal reference lines at a constant G_mp (e.g. Beaurepaire et al.);
+the digitised experimental G_mp(T) of the ladder compound Ca9La5Cu24O41 is read from python/expGmp.py (axis calibration as there) and plotted as open triangles.
 """
 import argparse
 import os
@@ -55,7 +55,9 @@ ap.add_argument("scan")
 ap.add_argument("--out", default=None)
 ap.add_argument("--linear_y", action="store_true", help="linear y axis in units of 1e16 W m^-3 K^-1 (default: logarithmic)")
 ap.add_argument("--show_tc", action="store_true", help="dotted vertical lines at the Curie temperatures")
-ap.add_argument("--beaurepaire", default=None, metavar="T:Gmin:Gmax[:label]", help="experimental reference as a vertical bar (T in K, G in W m^-3 K^-1)")
+ap.add_argument("--hline", action="append", default=[], metavar="G:label",
+                help="horizontal reference line at constant G_mp (W m^-3 K^-1), repeatable, e.g. --hline 8e17:'Beaurepaire et al.'")
+ap.add_argument("--exp", default="python/expGmp.py", help="script holding the digitised experimental G_mp(T) of Ca9La5Cu24O41 (string data_no_log); 'none' to skip")
 a = ap.parse_args()
 
 man = cc.load_scan(a.scan)
@@ -78,12 +80,20 @@ for mat, g in res.groupby("material"):
             label=f"{NAME[mat]} ($N={int(g.N.iloc[0])}^3$, {g.smearing.iloc[0]:g} meV)")
     if a.show_tc:
         ax.axvline(TC[mat], color=COL[mat], ls=":", lw=0.8)
-if a.beaurepaire:
-    parts = a.beaurepaire.split(":")
-    T0, g0, g1 = float(parts[0]), float(parts[1]), float(parts[2])
-    lab = parts[3] if len(parts) > 3 else "Beaurepaire"
-    ax.vlines(T0, g0 / scale, g1 / scale, color="k", lw=1.6, label=lab, zorder=6)
-    ax.plot([T0, T0], [g0 / scale, g1 / scale], "_", color="k", ms=6, mew=1.4, zorder=6)
+if a.exp and a.exp.lower() != "none" and os.path.exists(a.exp):
+    import io
+    import re
+    src = open(a.exp).read()
+    raw = re.search(r'data_no_log\s*=\s*"""(.*?)"""', src, re.S).group(1)
+    Te, Ge = np.loadtxt(io.StringIO(raw.strip()), delimiter=",", unpack=True)
+    x1, x2, y1, y2 = 50.0, 500.0, 0.02, 200.0                       # axis calibration of the digitised log-log plot (as in expGmp.py)
+    T_exp = x1 * (x2 / x1) ** ((Te - x1) / (x2 - x1))
+    G_exp = y1 * (y2 / y1) ** ((Ge - y1) / (y2 - y1)) * 1e15       # W m^-3 K^-1
+    ax.plot(T_exp, G_exp / scale, "^", color="k", ms=3.5, mfc="none", mew=0.8, ls="none", label=r"exp. Ca$_9$La$_5$Cu$_{24}$O$_{41}$", zorder=5)
+    pd.DataFrame({"T_K": T_exp, "G_W_m3K": G_exp}).sort_values("T_K").to_csv(base + "_exp.csv", index=False)
+for item in a.hline:
+    g0, _, lab = item.partition(":")
+    ax.axhline(float(g0) / scale, color="0.25", ls="--", lw=1.0, label=lab or None, zorder=1)
 ax.set_xlabel("temperature $T$ (K)")
 ax.set_ylabel(r"$G_{mp}$ (10$^{16}$ W m$^{-3}$ K$^{-1}$)" if a.linear_y else r"$G_{mp}$ (W m$^{-3}$ K$^{-1}$)")
 ax.set_xlim(0, None)
