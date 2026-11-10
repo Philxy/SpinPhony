@@ -10,7 +10,7 @@ Figures (in --out, default RUN_DIR/figures_modeT):
   mode_T_hist            histograms (linear counts, y axis cut where the t > 0 histograms end; the t = 0 spike runs off the top) of the magnon and phonon
                          mode temperatures; with --compare the second run dashed
   mode_T_vs_E_magnons / mode_T_vs_E_phonons   every mode as a dot, energy vs T_mode, one wide panel per time, stacked, shared axes
-  mode_T_band_magnons    magnon band along Gamma-H-N-Gamma-P-H as a line coloured by the local mode temperature, one curve per time stacked with an
+  mode_T_band_magnons    magnon band along Gamma-H-N-Gamma-P-H as a line coloured by the local mode temperature, one curve per time (cubic interpolation of the grid onto the exact path) stacked with an
                          energy offset (--offset meV per time step), labelled with the time
 """
 import argparse
@@ -33,8 +33,10 @@ ap.add_argument("run")
 ap.add_argument("--compare", default=None)
 ap.add_argument("--times", type=float, nargs="+", default=[0, 1, 5, 20, 100, 250])
 ap.add_argument("--out", default=None)
-ap.add_argument("--offset", type=float, default=30.0, help="energy offset between the stacked band curves (meV)")
+ap.add_argument("--offset", type=float, default=50.0, help="energy offset between the stacked band curves (meV)")
 ap.add_argument("--ymax", type=float, default=None, help="upper limit of the histogram counts (default per panel: 1.15 x the tallest t > 0 histogram bin)")
+ap.add_argument("--npath", type=int, default=160, help="points per path segment of the interpolated band curves")
+ap.add_argument("--interp_order", type=int, default=3, help="spline order of the interpolation of E and T_mode on the path (1 = linear, 3 = cubic)")
 ap.add_argument("--ecut", type=float, default=0.2)
 a = ap.parse_args()
 
@@ -159,50 +161,80 @@ alen = (2.0 * V) ** (1.0 / 3.0)
 qn = (fold @ B) * alen                                           # q in units of 2 pi / a
 G0, H_, N_, P_ = np.zeros(3), np.array([1.0, 0, 0]), np.array([0.5, 0.5, 0]), np.array([0.5, 0.5, 0.5])
 PATH = [("$\\Gamma$", G0, "H", H_), ("H", H_, "N", N_), ("N", N_, "$\\Gamma$", G0), ("$\\Gamma$", G0, "P", P_), ("P", P_, "H", H_)]
-images = [(perm, np.array(sg)) for perm in itertools.permutations(range(3)) for sg in itertools.product([1, -1], repeat=3)]
-tol = 0.6 / float(mesh.max())
-xs, qi, ticks, x0 = [], [], [(0.0, "$\\Gamma$")], 0.0
+# dense path: evaluate E and T_mode on the exact lines of the bcc path by cubic interpolation of the periodic grid (smooth curves, no
+# jitter from grid points that lie slightly off the line)
+from scipy.ndimage import map_coordinates
+
+Ainv = np.linalg.inv(B)
+qgrid = Z["q_grid"].astype(int)
+
+
+def to_cube(v):
+    cube = np.zeros(tuple(mesh.astype(int)))
+    cube[qgrid[:, 0], qgrid[:, 1], qgrid[:, 2]] = v
+    return cube
+
+
+def fill_gamma(v):
+    """the excluded Gamma point (NaN) is replaced by the mean of its neighbours so that it does not poison the interpolation"""
+    v = v.copy()
+    g = qgrid[gi]
+    nb = []
+    for ax_ in range(3):
+        for sgn in (1, -1):
+            c = g.copy(); c[ax_] = (c[ax_] + sgn) % int(mesh[ax_])
+            nb.append(v[np.where((qgrid == c).all(1))[0][0]])
+    v[gi] = np.nanmean(nb)
+    return v
+
+
+xs_l, frac_l, ticks, x0 = [], [], [(0.0, "$\\Gamma$")], 0.0
 for na, A_, nb, B_ in PATH:
     seg = np.linalg.norm(B_ - A_)
-    best = {}
-    for perm, sg in images:
-        Ai, Bi = A_[list(perm)] * sg, B_[list(perm)] * sg
-        d = Bi - Ai
-        t = np.clip(((qn - Ai) @ d) / (d @ d), 0, 1)
-        dist = np.linalg.norm(qn - (Ai + t[:, None] * d), axis=1)
-        for q_i in np.where(dist < tol)[0]:
-            if q_i not in best or dist[q_i] < best[q_i][0]:
-                best[q_i] = (dist[q_i], t[q_i])
-    # symmetry-equivalent grid points sit at (almost) the same t and carry identical occupations: keep one per t
-    uniq = {}
-    for q_i, (dist, t) in best.items():
-        key = int(round(t * seg * 4000))
-        if key not in uniq or dist < uniq[key][0]:
-            uniq[key] = (dist, t, q_i)
-    for key in sorted(uniq):
-        _, t, q_i = uniq[key]
-        xs.append(x0 + t * seg); qi.append(q_i)
+    t = np.linspace(0.0, 1.0, a.npath)
+    qcube = A_[None] + t[:, None] * (B_ - A_)[None]                  # in 2 pi / a
+    frac_l.append((qcube / alen) @ Ainv)                              # fractional coordinates of the reciprocal primitive basis
+    xs_l.append(x0 + t * seg)
     x0 += seg
     ticks.append((x0, nb))
-xs, qi = np.array(xs), np.array(qi)
-Tpath = np.concatenate([TM[i][0][qi] for i in sel])
-vlo, vhi = np.nanpercentile(Tpath, [1, 99])
+xs = np.concatenate(xs_l)
+coords = (np.concatenate(frac_l) * mesh[None]).T                      # grid index space, periodic
+
+
+def on_path(v):
+    return map_coordinates(to_cube(v), coords, order=a.interp_order, mode="grid-wrap")
+
+
+Edense = on_path(Em)
+
+
+def T_on_path(Tgrid):
+    """interpolate the inverse temperature (smoother than T for the steep low-energy rise) and keep the result inside the range of the grid values"""
+    inv = on_path(fill_gamma(1.0 / Tgrid))
+    T = 1.0 / np.maximum(inv, 1e-9)
+    ok = np.isfinite(Tgrid)
+    return np.clip(T, Tgrid[ok].min(), Tgrid[ok].max())
+
+
+Tdense = {i: T_on_path(TM[i][0]) for i in sel}
+Tpath = np.concatenate([Tdense[i] for i in sel])
+vlo, vhi = np.nanpercentile(Tpath, 1), min(np.nanpercentile(Tpath, 99.5), 1.08 * max(float(Z['T_mag_init']), float(Z['T_phon_init'])))   # hot low-energy tail saturates
 norm = Normalize(vmin=vlo, vmax=vhi)
 n = len(sel)
-fig, ax = plt.subplots(figsize=(3.4, 4.9))
+fig, ax = plt.subplots(figsize=(9/2.52, 12/2.52))
 lc_last = None
 for j in reversed(range(n)):                                       # later times first (behind), earlier times in front
     off = j * a.offset
-    y = Em[qi] + off
-    Tj = TM[sel[j]][0][qi]
+    y = Edense + off
+    Tj = Tdense[sel[j]]
     pts = np.column_stack([xs, y])
     segs = np.stack([pts[:-1], pts[1:]], axis=1)
     Tseg = 0.5 * (Tj[:-1] + Tj[1:])
-    ok = np.isfinite(Tseg) & (np.diff(xs) < 0.6)                   # no segments over gaps (Gamma point, excluded modes)
+    ok = np.isfinite(Tseg)
     lc = LineCollection(segs[ok], cmap="coolwarm", norm=norm, linewidths=1.3, zorder=3 + (n - j))
     lc.set_array(Tseg[ok])
     ax.add_collection(lc); lc_last = lc
-    ax.text(x0 * 1.01, off + Em[qi][np.argmax(xs)] if False else off + float(Em[qi][-1]), tag(Z, sel[j]), fontsize=7, va="center", ha="left")
+    ax.text(x0 * 1.01, off + float(Edense[-1]), tag(Z, sel[j]), fontsize=7, va="center", ha="left")
 ax.set_xlim(0, x0)
 ax.set_ylim(-0.03 * Em.max(), Em.max() * 1.03 + (n - 1) * a.offset)
 ax.set_xticks([t for t, _ in ticks]); ax.set_xticklabels([nm for _, nm in ticks])
@@ -214,4 +246,4 @@ cb.set_label("mode temperature (K)", fontsize=9)
 cb.ax.tick_params(labelsize=7)
 fig.tight_layout(pad=0.4)
 fig.savefig(os.path.join(out, "mode_T_band_magnons.pdf")); fig.savefig(os.path.join(out, "mode_T_band_magnons.png")); plt.close(fig)
-print(f"times {[round(float(Z['time_ps'][i]), 3) for i in sel]}; {len(qi)} path points; figures in {out}")
+print(f"times {[round(float(Z['time_ps'][i]), 3) for i in sel]}; {len(xs)} interpolated path points; figures in {out}")
