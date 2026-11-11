@@ -104,7 +104,7 @@ for mode in ("lin", "log"):
             ax.plot(x, m, ls=ls, color=c, lw=1.0)
     ax.text(0.04, 0.95, f"({'abcdef'[len(a.sigmas)]}) Median", transform=ax.transAxes, va="top", ha="left", bbox=dict(fc="white", ec="none", alpha=0.85, pad=1.0))
     h1 = [Line2D([], [], marker="o", ls="", ms=3, color=C_T, label="Transverse"), Line2D([], [], marker="o", ls="", ms=3, color=C_L, label="Longitudinal")]
-    ax_flat[0].legend(handles=h1, frameon=False, loc="upper left", bbox_to_anchor=(0.0, 0.86), handletextpad=0.2, borderaxespad=0.3, labelspacing=0.3)
+    ax_flat[0].legend(handles=h1, frameon=False, loc="upper left" if mode == "lin" else "lower left", bbox_to_anchor=(0.0, 0.86) if mode == "lin" else (0.0, 0.0), handletextpad=0.2, borderaxespad=0.3, labelspacing=0.3)
     h2 = [Line2D([], [], color="0.3", ls="-", lw=1.0, label="T"), Line2D([], [], color="0.3", ls="--", lw=1.0, label="L")] + [Line2D([], [], color=c, lw=1.4, label=f"$\\sigma={s:g}$") for s, c in zip(a.sigmas, cols)]
     ax.legend(handles=h2, frameon=False, loc="upper right" if mode == "lin" else "lower left", ncol=2, handlelength=1.4, handletextpad=0.4, columnspacing=0.8, borderaxespad=0.3, labelspacing=0.25)
     for ax in ax_flat:
