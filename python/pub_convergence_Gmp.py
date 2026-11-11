@@ -4,12 +4,12 @@ Publication-style convergence plots of G_mp (PRB single column / two-panel), eve
     python python/pub_convergence_Gmp.py Outputs/convergence/conv_20261110 [--T 300]
 
 Writes Outputs/.../figures_pub/Gmp_conv_<what>_<y>_<layout>[_x]. {pdf,png}:
-  what   : vsN  (G_mp vs grid size N, one curve per broadening)   | vsSigma (G_mp vs broadening, one curve per N)
-  y      : log (absolute, log axis) | lin (absolute, 1e16 W m^-3 K^-1) | rel (ratio to the best-converged point of the same curve)
-  layout : <material> (single column, one material)              | both (two panels: bcc Fe | fcc Ni, shared style)
+  what   : vsN  (G_mp vs grid size N at fixed broadening)   | vsSigma (G_mp vs broadening at fixed N)
+  y      : log (absolute, log axis) | lin (absolute, 1e16 W m^-3 K^-1) | rel (ratio to the best-converged point: largest N / smallest broadening)
+  layout : <material> (single column, one material) | both (two panels: bcc Fe | fcc Ni) | overlay (both materials in one axes)
   x (vsN only): N (grid points per direction) or invN (1/N, converged limit on the left)
 G_mp: magnon-phonon channel, python/conv_common.gmp_of_run. Broadening label = the `smearing` factor of the adaptive Gaussian delta.
-Dashed grey line: arithmetic literature average (bcc Fe only), if available.
+Only single curves: vsN at fixed broadening --sigma (0.1), vsSigma at fixed --N (40), at --T (300 K). No literature line.
 """
 import argparse
 import os
@@ -35,57 +35,48 @@ NAME = {"bccFe": "bcc Fe", "fccNi": "fcc Ni"}
 CM = 2.54
 LIT = "#718096"
 
+COL = {"bccFe": "#1D4E89", "fccNi": "#C85A32"}
 ap = argparse.ArgumentParser()
 ap.add_argument("scan")
-ap.add_argument("--T", type=float, default=None, help="temperature of G_mp (default: the run's)")
+ap.add_argument("--T", type=float, default=300.0, help="temperature of G_mp (K)")
+ap.add_argument("--sigma", type=float, default=0.1, help="fixed broadening of the G_mp vs N curve")
+ap.add_argument("--N", type=int, default=40, help="fixed grid size of the G_mp vs broadening curve")
 a = ap.parse_args()
 out_dir = os.path.join(a.scan, "figures_pub")
 os.makedirs(out_dir, exist_ok=True)
+for f in os.listdir(out_dir):
+    if f.startswith("Gmp_conv_"):
+        os.remove(os.path.join(out_dir, f))
 
 man = cc.load_scan(a.scan)
 rows = []
 for _, r in man[man.ok].iterrows():
-    lit = cc.literature(r.material)["phonon"]
-    T = a.T if a.T else r["T"]
-    _, G, Gl = cc.gmp_of_run(cc.load_run(r.path), r.material, T, lit)
-    rows.append(dict(material=r.material, N=int(r.N), smearing=float(r.smearing), T=T, G=G, lit=Gl))
+    _, G, _ = cc.gmp_of_run(cc.load_run(r.path), r.material, a.T, None)
+    rows.append(dict(material=r.material, N=int(r.N), smearing=float(r.smearing), T=a.T, G=G))
 res = pd.DataFrame(rows).sort_values(["material", "smearing", "N"])
 res.to_csv(os.path.join(out_dir, "Gmp_convergence_data.csv"), index=False)
 mats = [m for m in ("bccFe", "fccNi") if m in set(res.material)]
 
 
-def colours(n):
-    return [plt.get_cmap("viridis")(0.08 + 0.78 * i / max(1, n - 1)) for i in range(n)]
-
-
-def curves(r, what):
-    """list of (label, x, G) curves of one material; rel handled by caller"""
-    out = []
+def curve(m, what):
+    r = res[res.material == m]
     if what == "vsN":
-        Ss = sorted(r.smearing.unique())
-        for s in Ss:
-            q = r[np.isclose(r.smearing, s)].sort_values("N")
-            out.append((rf"$\sigma={s:g}$", q.N.to_numpy(float), q.G.to_numpy(float)))
-    else:
-        for n in sorted(r.N.unique()):
-            q = r[r.N == n].sort_values("smearing")
-            out.append((rf"$N={n}^3$", q.smearing.to_numpy(float), q.G.to_numpy(float)))
-    return out
+        q = r[np.isclose(r.smearing, a.sigma)].sort_values("N")
+        return q.N.to_numpy(float), q.G.to_numpy(float)
+    q = r[r.N == a.N].sort_values("smearing")
+    return q.smearing.to_numpy(float), q.G.to_numpy(float)
 
 
-def draw(ax, r, what, y, xmode, letter=None, mat=None):
-    cl = curves(r, what)
-    cols = colours(len(cl))
+def draw(ax, ms, what, y, xmode, letter=None):
     scale = 1e16 if y == "lin" else 1.0
-    for (lab, x, G), c in zip(cl, cols):
+    allx = []
+    for m in ms:
+        x, G = curve(m, what)
         if y == "rel":
-            ref = G[-1] if what == "vsN" else G[0]            # largest N / smallest broadening of this curve
-            G = G / ref
+            G = G / (G[-1] if what == "vsN" else G[0])
         xx = 1.0 / x if (what == "vsN" and xmode == "invN") else x
-        ax.plot(xx, G / scale, "-o", color=c, lw=1.0, ms=3.4, mfc=c, mec="white", mew=0.5, label=lab, zorder=3)
-    lit = r.lit.dropna()
-    if len(lit) and y != "rel":
-        ax.axhline(lit.median() / scale, color=LIT, ls="--", lw=0.75, zorder=1, label="Literature")
+        allx += list(x)
+        ax.plot(xx, G / scale, "-o", color=COL[m], lw=1.0, ms=3.6, mfc=COL[m], mec="white", mew=0.5, label=NAME[m], zorder=3)
     if y == "log":
         ax.set_yscale("log")
         ax.yaxis.set_major_locator(ticker.LogLocator(base=10.0, numticks=8))
@@ -94,18 +85,20 @@ def draw(ax, r, what, y, xmode, letter=None, mat=None):
     elif y == "rel":
         ax.axhline(1.0, color="0.7", lw=0.5, zorder=0)
     if what == "vsN":
-        Ns = sorted(r.N.unique())
         if xmode == "invN":
-            ax.set_xlabel(r"$1/N$")
+            ax.set_xlabel(rf"$1/N$  ($\sigma={a.sigma:g}$ meV)")
         else:
-            ax.set_xlabel(r"Grid size $N$ ($N^3$ $\mathbf{k}$-points)")
-            ax.set_xticks(Ns)
+            ax.set_xlabel(rf"Grid size $N$ ($\sigma={a.sigma:g}$ meV)")
+            ax.set_xticks(sorted(set(allx)))
     else:
         ax.set_xscale("log")
-        ax.set_xlabel(r"Broadening $\sigma$ (meV)")
-    tag = " ".join(t for t in (letter, NAME[mat] if mat else None) if t)
+        ax.set_xlabel(rf"Broadening $\sigma$ (meV)  ($N={a.N}^3$)")
+    tag = " ".join(t for t in (letter, NAME[ms[0]] if len(ms) == 1 else None) if t)
     if tag:
-        ax.text(0.04, 0.96, tag, transform=ax.transAxes, va="top", ha="left")
+        if what == "vsN":      # curves rise with N: top left is free; fall with sigma: top right is free
+            ax.text(0.04, 0.96, tag, transform=ax.transAxes, va="top", ha="left")
+        else:
+            ax.text(0.96, 0.96, tag, transform=ax.transAxes, va="top", ha="right")
 
 
 YLAB = {"log": r"$G_{\mathrm{mp}}$ (W m$^{-3}$ K$^{-1}$)", "lin": r"$G_{\mathrm{mp}}$ ($10^{16}$ W m$^{-3}$ K$^{-1}$)",
@@ -114,24 +107,21 @@ n_out = 0
 for what in ("vsN", "vsSigma"):
     for y in ("log", "lin", "rel"):
         for xmode in (("N", "invN") if what == "vsN" else ("N",)):
-            suffix = "" if what == "vsSigma" or xmode == "N" else "_invN"
-            for layout in mats + ["both"]:
+            suffix = "_invN" if (what == "vsN" and xmode == "invN") else ""
+            for layout in mats + ["both", "overlay"]:
+                if layout in ("both", "overlay") and len(mats) < 2:
+                    continue
                 if layout == "both":
-                    if len(mats) < 2:
-                        continue
-                    fig, axs = plt.subplots(1, len(mats), figsize=(17.0 / CM, 6.0 / CM), sharey=(y == "rel"))
+                    fig, axs = plt.subplots(1, len(mats), figsize=(17.0 / CM, 5.5 / CM))
                     for ax, m, L in zip(axs, mats, "(a) (b)".split()):
-                        draw(ax, res[res.material == m], what, y, xmode, letter=L, mat=m)
-                        ax.legend(frameon=False, loc="best", handlelength=1.5, handletextpad=0.4, labelspacing=0.3, borderaxespad=0.3, ncol=2 if what == "vsN" else 1)
-                    axs[0].set_ylabel(YLAB[y])
-                    if y != "rel":
-                        for ax in axs[1:]:
-                            ax.set_ylabel(YLAB[y])
+                        draw(ax, [m], what, y, xmode, letter=L)
+                        ax.set_ylabel(YLAB[y])
                 else:
-                    fig, ax = plt.subplots(figsize=(8.6 / CM, 6.0 / CM))
-                    draw(ax, res[res.material == layout], what, y, xmode, mat=layout)
+                    fig, ax = plt.subplots(figsize=(8.6 / CM, 5.5 / CM))
+                    draw(ax, mats if layout == "overlay" else [layout], what, y, xmode)
                     ax.set_ylabel(YLAB[y])
-                    ax.legend(frameon=False, loc="best", handlelength=1.5, handletextpad=0.4, labelspacing=0.3, borderaxespad=0.3, ncol=2 if what == "vsN" else 1)
+                    if layout == "overlay":
+                        ax.legend(frameon=False, loc="best", handlelength=1.5, handletextpad=0.4, borderaxespad=0.3)
                 fig.tight_layout(pad=0.3)
                 base = os.path.join(out_dir, f"Gmp_conv_{what}_{y}_{layout}{suffix}")
                 fig.savefig(base + ".pdf"); fig.savefig(base + ".png", dpi=300)
