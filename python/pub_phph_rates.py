@@ -37,7 +37,7 @@ ap.add_argument("scan", nargs="?", default="Outputs/convergence/conv_20261110")
 ap.add_argument("--N", type=int, default=40)
 ap.add_argument("--sigmas", type=float, nargs="+", default=[0.01, 0.05, 0.1, 0.2, 0.4])
 ap.add_argument("--mesh", default="Inputs/bccFe/grid_40x40x40.h5")
-ap.add_argument("--alpha", type=float, default=0.03)
+ap.add_argument("--alpha", type=float, default=1.0)
 ap.add_argument("--bins", type=int, default=22)
 ap.add_argument("--out", default="Outputs/rates_pub/phph_rates")
 ap.add_argument("--size", type=float, nargs=2, default=[17.0, 9.5], metavar=("W_CM", "H_CM"))
@@ -91,7 +91,7 @@ for mode in ("lin", "log"):
         for L, c in ((False, C_T), (True, C_L)):
             q = d[d.L == L]
             ok = q.g > (1e-5 if mode == "log" else -1)
-            ax.scatter(q.energy_meV[ok], q.g[ok], s=0.6, color=c, alpha=a.alpha, lw=0, rasterized=True)
+            ax.scatter(q.energy_meV[ok], q.g[ok], s=0.6, color=c, alpha=a.alpha, lw=0, rasterized=True, zorder=2 + L)   # longitudinal on top
         ax.text(0.04, 0.95, f"({'abcdef'[k]}) $\\sigma={s:g}$ meV", transform=ax.transAxes, va="top", ha="left", bbox=dict(fc="white", ec="none", alpha=0.85, pad=1.0))
     # (f): binned medians for all sigma (T solid, L dashed)
     ax = ax_flat[len(a.sigmas)]
