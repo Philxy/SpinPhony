@@ -3,7 +3,7 @@ PRB figure: mode-resolved magnon-phonon scattering rates (log) vs energy (linear
 Number-conserving magnon-phonon channel only (gamma_mp of conv_common.load_run: no ph-ph, no relativistic channel).
 
     python python/pub_rates_mp.py            # N = 40, broadening 0.4, bcc Fe + fcc Ni -> Outputs/rates_pub/rates_mp.{pdf,png}
-    python python/pub_rates_mp.py RUN_Fe RUN_Ni [--out ...] [--compare RUN_Fe2 RUN_Ni2 --labels A B]
+    python python/pub_rates_mp.py RUN_Fe RUN_Ni [--out ...] [--alpha 0.015] [--density] [--compare RUN_Fe2 RUN_Ni2 --labels A B]
 """
 import argparse
 import os
@@ -35,8 +35,9 @@ _C = "Outputs/convergence/conv_20261110"
 ap.add_argument("runs", nargs="*", default=[f"{_C}/bccFe_N40_s0.4", f"{_C}/fccNi_N40_s0.4"], help="run folders (default: N=40, broadening 0.4 of bcc Fe and fcc Ni)")
 ap.add_argument("--compare", nargs="*", default=[], metavar="RUN", help="runs (same material order) drawn on top in black, e.g. coarser grid / larger broadening")
 ap.add_argument("--labels", nargs=2, default=None, metavar=("MAIN", "COMPARE"), help="legend labels of the two sets, e.g. '$N=40$, $\\sigma=0.1$' ...")
-ap.add_argument("--scatter", action="store_true", help="plot every mode as a point (default: 2D density, log counts)")
+ap.add_argument("--density", action="store_true", help="2D density (log counts) instead of low-opacity points")
 ap.add_argument("--bins", type=int, nargs=2, default=[110, 90], metavar=("NE", "NG"), help="density bins in energy and log10(rate)")
+ap.add_argument("--alpha", type=float, default=0.015, help="point opacity: low, so that overlapping modes build up the density")
 ap.add_argument("--out", default="Outputs/rates_pub/rates_mp")
 ap.add_argument("--size", type=float, nargs=2, default=[8.6, 8.0], metavar=("W_CM", "H_CM"))
 a = ap.parse_args()
@@ -62,8 +63,8 @@ for i, (mat, d) in enumerate(data):
             Ec, gc = q.energy_meV.to_numpy(float), q.gamma_mp.to_numpy(float)
             okc = (gc > FLOOR) & (Ec > 0)
             ax.scatter(Ec[okc], gc[okc], s=0.8, color=GREY, alpha=0.35, lw=0, rasterized=True, zorder=3)
-        if a.scatter or cmp:
-            ax.scatter(E[ok], g[ok], s=0.5, color=COL[mat], alpha=0.3, lw=0, rasterized=True, zorder=2)
+        if not a.density or cmp:
+            ax.scatter(E[ok], g[ok], s=0.5, color=COL[mat], alpha=(a.alpha if not cmp else 0.3), lw=0, rasterized=True, zorder=2)
         else:
             # density of modes in the (E, log gamma) plane: counts per bin on a log colour scale, white -> material colour
             H, xe, ye = np.histogram2d(E[ok], np.log10(g[ok]), bins=a.bins)
