@@ -31,6 +31,8 @@ FLOOR = 1e-12
 
 ap = argparse.ArgumentParser()
 ap.add_argument("runs", nargs="+")
+ap.add_argument("--compare", nargs="*", default=[], metavar="RUN", help="runs (same material order) drawn on top in black, e.g. coarser grid / larger broadening")
+ap.add_argument("--labels", nargs=2, default=None, metavar=("MAIN", "COMPARE"), help="legend labels of the two sets, e.g. '$N=40$, $\\sigma=0.1$' ...")
 ap.add_argument("--out", default="Outputs/rates_pub/rates_mp")
 ap.add_argument("--size", type=float, nargs=2, default=[8.6, 8.0], metavar=("W_CM", "H_CM"))
 a = ap.parse_args()
@@ -41,6 +43,8 @@ for r in a.runs:
     mat = re.match(r"^(bccFe|fccNi)", os.path.basename(r.rstrip("/"))).group(1)
     data.append((mat, cc.load_run(r)))
 
+cmp = [(re.match(r"^(bccFe|fccNi)", os.path.basename(r.rstrip("/"))).group(1), cc.load_run(r)) for r in a.compare]
+GREY = "#1A202C"                       # compare set (coarser grid, fewer points) drawn on top in near-black
 fig, axs = plt.subplots(len(data), 2, figsize=(a.size[0] / CM, a.size[1] / CM), sharex="col", squeeze=False)
 for i, (mat, d) in enumerate(data):
     for j, particle in enumerate(("magnon", "phonon")):
@@ -48,13 +52,21 @@ for i, (mat, d) in enumerate(data):
         p = d[d.particle == particle]
         E, g = p.energy_meV.to_numpy(float), p.gamma_mp.to_numpy(float)
         ok = (g > FLOOR) & (E > 0)
-        ax.scatter(E[ok], g[ok], s=0.5, color=COL[mat], alpha=0.3, lw=0, rasterized=True)
+        if cmp:
+            q = cmp[i][1]
+            q = q[q.particle == particle]
+            Ec, gc = q.energy_meV.to_numpy(float), q.gamma_mp.to_numpy(float)
+            okc = (gc > FLOOR) & (Ec > 0)
+            ax.scatter(Ec[okc], gc[okc], s=0.8, color=GREY, alpha=0.35, lw=0, rasterized=True, zorder=3)
+        ax.scatter(E[ok], g[ok], s=0.5, color=COL[mat], alpha=0.3, lw=0, rasterized=True, zorder=2)
         ax.set_yscale("log")
         ax.yaxis.set_major_locator(ticker.LogLocator(base=10.0, numticks=12))
         ax.yaxis.set_minor_locator(ticker.LogLocator(base=10.0, subs=np.arange(2, 10) * 0.1, numticks=12))
         ax.yaxis.set_minor_formatter(ticker.NullFormatter())
         ax.set_xlim(0, None)
         lo, hi = np.percentile(g[ok], 0.1), g[ok].max()
+        if cmp:
+            lo, hi = min(lo, np.percentile(gc[okc], 0.1)), max(hi, gc[okc].max())
         ax.set_ylim(lo / 2.0, hi * 3.0)
         if j == 0:
             ax.set_ylabel(r"Magnon rate $\gamma$ (ps$^{-1}$)")
@@ -63,6 +75,10 @@ for i, (mat, d) in enumerate(data):
         if i == len(data) - 1:
             ax.set_xlabel(f"{'Magnon' if j == 0 else 'Phonon'} energy (meV)")
         ax.text(0.04, 0.95, f"({'abcd'[2 * i + j]}) {NAME[mat]}", transform=ax.transAxes, va="top", ha="left", bbox=dict(fc="white", ec="none", alpha=0.85, pad=1.0))
+if cmp and a.labels:
+    from matplotlib.lines import Line2D
+    axs[0, 0].legend(handles=[Line2D([], [], marker="o", ls="", ms=3, color="#7A8CA8", label=a.labels[0]), Line2D([], [], marker="o", ls="", ms=3, color=GREY, label=a.labels[1])],
+                     frameon=False, loc="lower right", handletextpad=0.2, borderaxespad=0.3)
 fig.tight_layout(pad=0.3, w_pad=0.8, h_pad=0.5)
 fig.savefig(a.out + ".pdf"); fig.savefig(a.out + ".png", dpi=300)
 print("wrote", a.out)
