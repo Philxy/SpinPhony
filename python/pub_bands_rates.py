@@ -1,6 +1,6 @@
 """
 PRB figure: magnon (left) and phonon (right) band structures of bcc Fe (top) and fcc Ni (bottom) along high-symmetry paths, coloured by the lifetime
-tau = 1/gamma of the magnon-phonon channel (number-conserving, no ph-ph, no relativistic channel).
+gamma (default; --tau: lifetime 1/gamma) of the magnon-phonon channel, red = high scattering rate (number-conserving, no ph-ph, no relativistic channel).
 
     python python/pub_bands_rates.py [RUN_Fe RUN_Ni] [--out Outputs/rates_pub/bands_tau] [--size 17 9.5]
 
@@ -40,11 +40,13 @@ _C = "Outputs/convergence/conv_20261110"
 
 ap = argparse.ArgumentParser()
 ap.add_argument("runs", nargs="*", default=[f"{_C}/bccFe_N40_s0.4", f"{_C}/fccNi_N40_s0.4"])
-ap.add_argument("--out", default="Outputs/rates_pub/bands_tau")
+ap.add_argument("--out", default=None)
 ap.add_argument("--size", type=float, nargs=2, default=[17.0, 9.5], metavar=("W_CM", "H_CM"))
 ap.add_argument("--npath", type=int, default=200, help="points per path segment")
 ap.add_argument("--cmap", default="rainbow")
+ap.add_argument("--tau", action="store_true", help="colour by the lifetime tau = 1/gamma instead of the scattering rate gamma")
 a = ap.parse_args()
+a.out = a.out or ("Outputs/rates_pub/bands_tau" if a.tau else "Outputs/rates_pub/bands_gamma")
 os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
 
 B_FE = None
@@ -173,7 +175,7 @@ for i, (mat, d, N) in enumerate(data):
             for e, lg in zip(E, Lg):
                 pts = np.column_stack([x, e])
                 lines.append(np.stack([pts[:-1], pts[1:]], axis=1))
-                vals.append(-0.5 * (lg[:-1] + lg[1:]))               # log10 tau[ps] = -log10 gamma
+                vals.append((-0.5 if a.tau else 0.5) * (lg[:-1] + lg[1:]))      # log10 tau[ps] = -log10 gamma, else log10 gamma[1/ps]
         lc = LineCollection(np.concatenate(lines), array=np.concatenate(vals), cmap=a.cmap, linewidths=1.5, capstyle="butt")
         ax.add_collection(lc)
         ax.autoscale()
@@ -188,7 +190,7 @@ for i, (mat, d, N) in enumerate(data):
         ticks_ = np.arange(lo_, hi_ + 1)
         cb.set_ticks(ticks_)
         cb.set_ticklabels([rf"$10^{{{int(t)}}}$" for t in ticks_])
-        cb.set_label(r"Lifetime $\tau$ (ps)", fontsize=7.0)
+        cb.set_label(r"Lifetime $\tau$ (ps)" if a.tau else r"Scattering rate $\gamma$ (ps$^{-1}$)", fontsize=7.0)
         cb.ax.tick_params(labelsize=6.5, length=2.5)
         ax.text(0.04, 0.95, f"({'abcd'[2 * i + j]}) {NAME[mat]}", transform=ax.transAxes, va="top", ha="left", bbox=dict(fc="white", ec="none", alpha=0.85, pad=1.0))
 fig.tight_layout(pad=0.3, w_pad=0.8, h_pad=0.6)
