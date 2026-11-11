@@ -93,3 +93,44 @@ if len(data) > 1:
     fig.tight_layout(pad=0.3)
     base = os.path.join(a.out, "rates_nc_both"); fig.savefig(base + ".pdf"); fig.savefig(base + ".png", dpi=300); plt.close(fig)
     print("wrote", base)
+
+
+# ---- 2x2 publication figure: columns magnons | phonons, rows number-conserving (top) | number-nonconserving (bottom); Fe and Ni overlaid
+COL_MAT = {"bccFe": "#1D4E89", "fccNi": "#C85A32"}
+CH = (("gamma_exch_ps-1", "Number-conserving"), ("gamma_rel_ps-1", "Number-nonconserving"))
+fig, axs = plt.subplots(2, 2, figsize=(17.0 / CM, 10.5 / CM), sharex="col")
+for r, (col, chname) in enumerate(CH):
+    for c, particle in enumerate(("magnon", "phonon")):
+        ax = axs[r, c]
+        lo, hi = np.inf, 0.0
+        for mat, d in data:
+            p = d[d.particle == particle]
+            E, g = p.energy_meV.to_numpy(float), p[col].to_numpy(float)
+            ok = (g > FLOOR) & (E > 0)
+            if not ok.any():
+                continue
+            sparse = ok.sum() < 1000                      # few non-conserving modes: larger, more opaque markers
+            ax.scatter(E[ok], g[ok], s=6 if sparse else 0.7, color=COL_MAT[mat], alpha=0.7 if sparse else 0.25, lw=0, rasterized=True, zorder=2)
+            if ok.sum() >= 100:
+                xc, md = binned_median(E[ok], g[ok], a.bins)
+                ax.plot(xc, md, "-", color="white", lw=2.8, zorder=3)
+                ax.plot(xc, md, "-", color=COL_MAT[mat], lw=1.4, zorder=4)
+            lo, hi = min(lo, np.percentile(g[ok], 0.1)), max(hi, g[ok].max())
+            ax.plot([], [], "-" if ok.sum() >= 100 else "o", ms=2.5, color=COL_MAT[mat], lw=1.4, label=f"{NAME[mat]} ($n={ok.sum()}$)")
+        ax.set_yscale("log")
+        ax.set_ylim(lo / 3.0, hi * 3.0)
+        ax.yaxis.set_major_locator(ticker.LogLocator(base=10.0, numticks=12))
+        ax.yaxis.set_minor_locator(ticker.LogLocator(base=10.0, subs=np.arange(2, 10) * 0.1, numticks=12))
+        ax.yaxis.set_minor_formatter(ticker.NullFormatter())
+        ax.set_xlim(0, None)
+        if c == 0:
+            ax.set_ylabel(rf"{chname} rate $\gamma$ (ps$^{{-1}}$)", fontsize=7.2)
+        if r == 1:
+            ax.set_xlabel(f"{'Magnon' if particle == 'magnon' else 'Phonon'} energy (meV)")
+        ax.text(0.03, 0.96, "(" + "abcd"[2 * r + c] + ")" + (f" {'Magnons' if particle == 'magnon' else 'Phonons'}" if r == 0 else ""), transform=ax.transAxes, va="top", ha="left",
+                bbox=dict(fc="white", ec="none", alpha=0.85, pad=1.0))
+        ax.legend(frameon=False, loc=("lower left" if c == 1 else "lower right") if r == 0 else "upper right", handlelength=1.5, borderaxespad=0.3, labelspacing=0.3)
+fig.tight_layout(pad=0.3, w_pad=1.0, h_pad=0.6)
+base = os.path.join(a.out, "rates_nc_grid")
+fig.savefig(base + ".pdf"); fig.savefig(base + ".png", dpi=300); plt.close(fig)
+print("wrote", base)
