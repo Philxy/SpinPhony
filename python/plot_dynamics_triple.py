@@ -4,7 +4,7 @@ Triple figure of the bare relaxation dynamics of bcc Fe (T_mag 600 K -> T_phon 3
     python python/plot_dynamics_triple.py [--run RUN_DIR] [--twotm CSV] [--out DIR] [--size W H]
         [--scatter_times 0 5 50 100 250] [--band_times 0 1 2 5 10 20 30 40 50 75 100 250] [--band_fraction 0.35] [--band_lw 2.0]
 
-Left (a-c, common time axis):  temperatures 2TM (dashed) vs microscopic (solid, thermal fit including mu), magnetization change, magnon chemical potential.
+Left (a-c, common time axis):  temperatures of the two-temperature model (dashed) and of the Boltzmann dynamics (solid, T* from the thermal fit with mu), magnetization change in %, magnon chemical potential.
 Middle (d):  magnon mode temperature vs energy at several times (stacked panels, dashed line = mean over the modes).
 Right (e):   magnon band along Gamma-H-N-Gamma-P-H, stacked in time (offset, time labels at the left), colour = local mode temperature.
 Mode temperature T = E/(k_B ln(1 + 1/n)) (mu = 0 effective temperature) from RUN_DIR/occupation_snapshots_bare.npz, interpolated to the requested times;
@@ -21,6 +21,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib import font_manager, ticker
 from matplotlib.collections import LineCollection
+from matplotlib.lines import Line2D
 from matplotlib.colors import Normalize
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -43,15 +44,30 @@ a = ap.parse_args()
 os.makedirs(a.out, exist_ok=True)
 
 serif = [f for f in ("Times New Roman", "Nimbus Roman", "Liberation Serif", "STIXGeneral", "DejaVu Serif") if any(f == x.name for x in font_manager.fontManager.ttflist)]
-plt.rcParams.update({
+plt.rcParams.update({                                                   # the styling of python/plot_2TM_vs_micro.py (PRB)
     "text.usetex": False, "font.family": "serif", "font.serif": serif or ["serif"], "mathtext.fontset": "stix",
     "font.size": 7.5, "axes.labelsize": 8.0, "legend.fontsize": 6.5, "xtick.labelsize": 7.0, "ytick.labelsize": 7.0,
     "axes.linewidth": 0.65, "xtick.direction": "in", "ytick.direction": "in", "xtick.top": True, "ytick.right": True,
     "xtick.minor.visible": True, "ytick.minor.visible": True, "xtick.major.size": 3.2, "ytick.major.size": 3.2,
     "xtick.minor.size": 1.8, "ytick.minor.size": 1.8, "xtick.major.width": 0.6, "ytick.major.width": 0.6,
-    "xtick.minor.width": 0.45, "ytick.minor.width": 0.45, "savefig.dpi": 600, "pdf.fonttype": 42,
+    "xtick.minor.width": 0.45, "ytick.minor.width": 0.45, "savefig.dpi": 600, "savefig.bbox": "tight", "savefig.pad_inches": 0.02, "pdf.fonttype": 42,
 })
-MAG, PH = "#C85A32", "#1D4E89"
+MAG, PH, NEUT = "#C85A32", "#1D4E89", "#2D3748"          # magnons terracotta, phonons indigo, magnetization / total energy slate
+DASH_2TM = (0, (3.8, 1.8))                               # two-temperature model: always dashed; Boltzmann (BTE) dynamics: always solid
+
+
+def add_dual_framework_legends(ax):
+    """two stacked, centred legends with headings: 'Boltzmann dynamics' (T_m^*, T_p^*: global thermal fits) and 'Two-temperature model' (T_m, T_p)"""
+    bte = [Line2D([0], [0], color=MAG, ls="-", lw=1.2, label=r"$T_{\mathrm{m}}^*$"), Line2D([0], [0], color=PH, ls="-", lw=1.2, label=r"$T_{\mathrm{p}}^*$")]
+    leg = ax.legend(handles=bte, title="Boltzmann dynamics", title_fontsize=6.8, ncol=2, frameon=False, loc="upper right", bbox_to_anchor=(0.99, 0.99),
+                    handlelength=1.4, handletextpad=0.35, columnspacing=1.0, borderaxespad=0.2)
+    leg._legend_box.align = "center"
+    ax.add_artist(leg)
+    ttm = [Line2D([0], [0], color=MAG, ls=DASH_2TM, lw=1.1, label=r"$T_{\mathrm{m}}$"), Line2D([0], [0], color=PH, ls=DASH_2TM, lw=1.1, label=r"$T_{\mathrm{p}}$")]
+    leg2 = ax.legend(handles=ttm, title="Two-temperature model", title_fontsize=6.8, ncol=2, frameon=False, loc="upper right", bbox_to_anchor=(0.99, 0.71),
+                     handlelength=1.4, handletextpad=0.35, columnspacing=1.0, borderaxespad=0.2)
+    leg2._legend_box.align = "center"
+
 
 # ------------------------------------------------------------------ data
 tm = pd.read_csv(a.twotm).dropna()
@@ -81,22 +97,23 @@ axT = fig.add_subplot(gl[0, 0])
 axM = fig.add_subplot(gl[1, 0], sharex=axT)
 axU = fig.add_subplot(gl[2, 0], sharex=axT)
 
-# (a) temperatures
-axT.plot(tm["Time(ps)"], tm["Tm(K)"], ls="--", color=MAG, lw=1.1, dashes=(4, 2), label=r"$T_{\mathrm{m}}$ (2TM)", zorder=3)
-axT.plot(tm["Time(ps)"], tm["Tp(K)"], ls="--", color=PH, lw=1.1, dashes=(4, 2), label=r"$T_{\mathrm{p}}$ (2TM)", zorder=3)
-axT.plot(obs.Time_ps, obs.T_mag_fit_K, color=MAG, lw=1.1, label=r"$T_{\mathrm{m}}$ (micro)", zorder=4)
-axT.plot(obs.Time_ps, obs.T_phon_fit_K, color=PH, lw=1.1, label=r"$T_{\mathrm{p}}$ (micro)", zorder=4)
+# (a) temperatures: 2TM dashed, Boltzmann dynamics solid (global thermal fits T*)
+axT.plot(tm["Time(ps)"], tm["Tm(K)"], ls=DASH_2TM, color=MAG, lw=1.1, zorder=3)
+axT.plot(tm["Time(ps)"], tm["Tp(K)"], ls=DASH_2TM, color=PH, lw=1.1, zorder=3)
+axT.plot(obs.Time_ps, obs.T_mag_fit_K, ls="-", color=MAG, lw=1.2, zorder=4)
+axT.plot(obs.Time_ps, obs.T_phon_fit_K, ls="-", color=PH, lw=1.2, zorder=4)
 axT.set_ylabel(r"Temperature $T$ (K)")
-axT.legend(frameon=False, loc="upper right", handlelength=1.6, handletextpad=0.4, labelspacing=0.2, borderaxespad=0.3)
-# (b) magnetization change
-axM.plot(tm["Time(ps)"], tm["M/M0"], ls="--", color="k", lw=1.1, dashes=(4, 2), zorder=3)
+add_dual_framework_legends(axT)
+# (b) magnetization change in percent
+if "M/M0" in tm.columns:
+    axM.plot(tm["Time(ps)"], tm["M/M0"] * 100.0, ls=DASH_2TM, color=NEUT, lw=1.1, zorder=3)
 if n_q:
-    axM.plot(obs.Time_ps, -(obs.N_mag - obs.N_mag.iloc[0]) / n_q, color="k", lw=1.1, zorder=4)
-axM.axhline(0, color="0.75", lw=0.5, zorder=0)
-axM.set_ylabel(r"$\Delta M/M_0$")
-axM.text(0.97, 0.45, "dashed: 2TM\nsolid: micro", transform=axM.transAxes, ha="right", va="center", fontsize=6.0, linespacing=1.3)
-# (c) chemical potential
-axU.plot(obs.Time_ps, obs.mu_mag_meV, color=MAG, lw=1.1)
+    axM.plot(obs.Time_ps, -100.0 * (obs.N_mag - obs.N_mag.iloc[0]) / n_q, ls="-", color=NEUT, lw=1.2, zorder=4)
+axM.axhline(0, color="0.80", lw=0.5, zorder=0)
+axM.set_ylabel(r"$\Delta M / M_0$ (%)")
+# (c) chemical potential (the 2TM has none: mu_m = 0)
+axU.axhline(0, color=NEUT, ls=DASH_2TM, lw=0.7, zorder=1)
+axU.plot(obs.Time_ps, obs.mu_mag_meV, ls="-", color=MAG, lw=1.2, zorder=4)
 axU.set_ylabel(r"$\mu_{\mathrm{m}}$ (meV)")
 axU.set_xlabel(r"Time $t$ (ps)")
 for t in (axT, axM):
@@ -118,7 +135,7 @@ xmax = float(Em[keep].max())
 for j, i in enumerate(sel_s):
     x, y = Em[keep], Tm_s[i][0][keep]
     axE[j].scatter(x, y, s=0.6, alpha=0.3, color=MAG, linewidths=0, rasterized=True)
-    axE[j].hlines(np.nanmean(y), np.nanmin(x), np.nanmax(x), color="k", lw=0.3, zorder=5)
+    axE[j].hlines(np.nanmean(y), np.nanmin(x), np.nanmax(x), color=NEUT, lw=0.4, zorder=5)
     axE[j].set_ylim(lo - pad, hi + pad)
     axE[j].text(0.97, 0.5, tag(Zs, i), transform=axE[j].transAxes, ha="right", va="center", fontsize=6.5)
     if j < ns - 1:
@@ -157,9 +174,9 @@ cax.yaxis.set_ticks_position("right"); cax.yaxis.set_label_position("right")
 cb.set_label("Temperature (K)")
 
 if not a.no_letters:                                                   # panel letters, placed where the data leave room
-    axT.text(0.03, 0.93, "(a)", transform=axT.transAxes, va="top", ha="left")
-    axM.text(0.03, 0.93, "(b)", transform=axM.transAxes, va="top", ha="left")
-    axU.text(0.97, 0.08, "(c)", transform=axU.transAxes, va="bottom", ha="right")
+    axT.text(0.30, 0.92, "(a)", transform=axT.transAxes, va="top", ha="left")
+    axM.text(0.97, 0.55, "(b)", transform=axM.transAxes, va="top", ha="right")
+    axU.text(0.97, 0.55, "(c)", transform=axU.transAxes, va="top", ha="right")
     axE[0].text(0.03, 0.4, "(d)", transform=axE[0].transAxes, va="center", ha="left")
     axB.text(0.03, 0.985, "(e)", transform=axB.transAxes, va="top", ha="left")
 
