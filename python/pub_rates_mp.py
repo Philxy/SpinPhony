@@ -2,7 +2,8 @@
 PRB figure: mode-resolved magnon-phonon scattering rates (log) vs energy (linear), bcc Fe (top) and fcc Ni (bottom), magnons (left) | phonons (right).
 Number-conserving magnon-phonon channel only (gamma_mp of conv_common.load_run: no ph-ph, no relativistic channel).
 
-    python python/pub_rates_mp.py Outputs/convergence/conv_20261110/bccFe_N40_s0.1 Outputs/convergence/conv_20261110/fccNi_N40_s0.1 [--out Outputs/rates_pub/rates_mp]
+    python python/pub_rates_mp.py            # N = 40, broadening 0.4, bcc Fe + fcc Ni -> Outputs/rates_pub/rates_mp.{pdf,png}
+    python python/pub_rates_mp.py RUN_Fe RUN_Ni [--out ...] [--compare RUN_Fe2 RUN_Ni2 --labels A B]
 """
 import argparse
 import os
@@ -30,7 +31,8 @@ COL = {"bccFe": "#1D4E89", "fccNi": "#C85A32"}
 FLOOR = 1e-12
 
 ap = argparse.ArgumentParser()
-ap.add_argument("runs", nargs="+")
+_C = "Outputs/convergence/conv_20261110"
+ap.add_argument("runs", nargs="*", default=[f"{_C}/bccFe_N40_s0.4", f"{_C}/fccNi_N40_s0.4"], help="run folders (default: N=40, broadening 0.4 of bcc Fe and fcc Ni)")
 ap.add_argument("--compare", nargs="*", default=[], metavar="RUN", help="runs (same material order) drawn on top in black, e.g. coarser grid / larger broadening")
 ap.add_argument("--labels", nargs=2, default=None, metavar=("MAIN", "COMPARE"), help="legend labels of the two sets, e.g. '$N=40$, $\\sigma=0.1$' ...")
 ap.add_argument("--out", default="Outputs/rates_pub/rates_mp")
