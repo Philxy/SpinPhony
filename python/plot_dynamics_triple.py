@@ -174,8 +174,8 @@ cax.yaxis.set_ticks_position("right"); cax.yaxis.set_label_position("right")
 cb.set_label("Temperature (K)")
 
 if not a.no_letters:                                                   # panel letters, placed where the data leave room
-    axT.text(0.45, 0.45, "(a)", transform=axT.transAxes, va="top", ha="left")
-    axM.text(0.97, 0.55, "(b)", transform=axM.transAxes, va="top", ha="right")
+    axT.text(0.08, 0.96, "(a)", transform=axT.transAxes, va="top", ha="left")
+    axM.text(0.08, 0.96, "(b)", transform=axM.transAxes, va="top", ha="left")
     axU.text(0.03, 0.16, "(c)", transform=axU.transAxes, va="bottom", ha="left")
     axE[0].text(0.03, 0.4, "(d)", transform=axE[0].transAxes, va="center", ha="left")
     axB.text(0.03, 0.985, "(e)", transform=axB.transAxes, va="top", ha="left")
