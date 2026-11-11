@@ -127,4 +127,37 @@ for what in ("vsN", "vsSigma"):
                 fig.savefig(base + ".pdf"); fig.savefig(base + ".png", dpi=300)
                 plt.close(fig)
                 n_out += 1
-print(f"wrote {n_out} figures to {out_dir}")
+
+# 2x2 PRB figure, 8 x 8 cm: columns G_mp vs N (sigma fixed) | G_mp vs sigma (N fixed), rows bcc Fe | fcc Ni, absolute units
+fig, axs = plt.subplots(len(mats), 2, figsize=(8.0 / CM, 8.0 / CM))
+for i, m in enumerate(mats):
+    for j, what in enumerate(("vsN", "vsSigma")):
+        ax = axs[i, j]
+        x, G = curve(m, what)
+        ax.plot(x, G / 1e16, "-o", color=COL[m], lw=1.0, ms=3.2, mfc=COL[m], mec="white", mew=0.5, zorder=3)
+        if what == "vsN":
+            ax.set_xticks(x)
+            ax.set_xlabel(r"Grid size $N$" if i == len(mats) - 1 else "")
+            ax.text(0.05, 0.95, f"({'abcd'[2 * i + j]}) {NAME[m]}", transform=ax.transAxes, va="top", ha="left")
+        else:
+            ax.set_xscale("log")
+            ax.set_xlabel(r"Broadening $\sigma$ (meV)" if i == len(mats) - 1 else "")
+            lo, hi = ax.get_ylim()
+            ax.set_ylim(lo - 0.30 * (hi - lo), hi)                    # room for the label in the bottom right
+            ax.text(0.95, 0.05, f"({'abcd'[2 * i + j]}) {NAME[m]}", transform=ax.transAxes, va="bottom", ha="right")
+        if i < len(mats) - 1 and what == "vsSigma":
+            ax.tick_params(labelbottom=False)
+        if what == "vsN":
+            ax.set_xlim(9, 43)
+            ax.set_xticks(x)
+            ax.set_xticklabels([f"{int(v)}" for v in x])
+            ax.minorticks_off()
+            ax.tick_params(which="minor", length=0)
+        ax.set_ylabel(r"$G_{\mathrm{mp}}$ ($10^{16}$ W m$^{-3}$ K$^{-1}$)", fontsize=6.3)
+fig.text(0.28, 0.995, rf"$\sigma={a.sigma:g}$ meV", ha="center", va="top", fontsize=6.5)
+fig.text(0.76, 0.995, rf"$N={a.N}^3$", ha="center", va="top", fontsize=6.5)
+fig.tight_layout(pad=0.3, w_pad=1.2, h_pad=0.6, rect=(0, 0, 1, 0.97))
+base = os.path.join(out_dir, "Gmp_conv_combined_2x2")
+fig.savefig(base + ".pdf"); fig.savefig(base + ".png", dpi=300)
+plt.close(fig)
+print(f"wrote {n_out} figures + combined 2x2 to {out_dir}")
