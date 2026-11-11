@@ -20,6 +20,7 @@ import matplotlib.pyplot as plt
 from matplotlib import font_manager, colors as mcolors
 from matplotlib.collections import LineCollection
 from scipy.ndimage import map_coordinates
+from scipy.interpolate import PchipInterpolator
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import conv_common as cc
@@ -42,14 +43,14 @@ ap.add_argument("runs", nargs="*", default=[f"{_C}/bccFe_N40_s0.4", f"{_C}/fccNi
 ap.add_argument("--out", default="Outputs/rates_pub/bands_tau")
 ap.add_argument("--size", type=float, nargs=2, default=[17.0, 9.5], metavar=("W_CM", "H_CM"))
 ap.add_argument("--npath", type=int, default=200, help="points per path segment")
-ap.add_argument("--cmap", default="viridis")
+ap.add_argument("--cmap", default="rainbow")
 a = ap.parse_args()
 os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
 
 B_FE = None
 B_NI = np.array([[-1, 1, 1], [1, -1, 1], [1, 1, -1]], float)   # reciprocal vectors of the standard fcc primitive basis (2 pi / a)
 SPECIAL_NI = {"$\\Gamma$": (0, 0, 0), "X": (0.5, 0, 0.5), "W": (0.5, 0.25, 0.75), "K": (0.375, 0.375, 0.75), "L": (0.5, 0.5, 0.5)}
-PATH_NI = ["$\\Gamma$", "X", "W", "K", "$\\Gamma$", "L"]
+PATH_NI = ["$\\Gamma$", "X", "W", "$\\Gamma$", "L"]
 
 
 def fe_special(h5):
@@ -67,7 +68,7 @@ def fe_special(h5):
 def build_path(mat):
     if mat == "bccFe":
         sp = fe_special("Inputs/bccFe/grid_40x40x40.h5")
-        names = ["$\\Gamma$", "H", "N", "$\\Gamma$", "P", "H"]
+        names = ["$\\Gamma$", "H", "P", "$\\Gamma$", "N"]
     else:
         sp = {k: np.array(v, float) for k, v in SPECIAL_NI.items()}
         names = PATH_NI
@@ -112,6 +113,16 @@ class Grid:
             print(f"  {mat} {nm}: magnon E / phonon E:", "; ".join(f"{m:.2f} / {[round(x, 2) for x in p]}" for m, p in vals))
 
 
+def grid_steps(A, Bp, N, nmax=400):
+    """number of grid points along A->B that lie exactly on the N grid (all fractional coordinates multiples of 1/N)"""
+    d = np.rint((np.array(Bp) - np.array(A)) * N * 8) / 8.0                     # tolerate coordinates like 1/4, 3/8 on N = 40
+    di = np.rint(d).astype(int)
+    if not np.allclose(d, di, atol=1e-6):
+        return None
+    g = int(np.gcd.reduce(np.abs(di[di != 0]))) if (di != 0).any() else 1
+    return g
+
+
 def path_frac(sp, names, npt, Bm):
     segs, xs, ticks, x0 = [], [], [(0.0, names[0])], 0.0
     for na, nb in zip(names[:-1], names[1:]):
@@ -136,12 +147,29 @@ for i, (mat, d, N) in enumerate(data):
     sp, names = build_path(mat)
     G = Grid(d, N)
     G.check_points(sp, mat)
-    segs, xs, ticks, xend = path_frac(sp, names, a.npath, B_FE if mat == "bccFe" else B_NI)
+    Bm = B_FE if mat == "bccFe" else B_NI
+    segs, xs, ticks, xend = path_frac(sp, names, a.npath, Bm)
+    # phonons: no interpolation, only the grid points that lie exactly on the path (interpolating energy-sorted branches rings at crossings)
+    segs_g, xs_g, x0g = [], [], 0.0
+    for na, nb in zip(names[:-1], names[1:]):
+        A_, B_ = np.array(sp[na], float), np.array(sp[nb], float)
+        g = grid_steps(A_, B_, N)
+        n_pt = (g + 1) if g and g >= 4 else a.npath
+        t = np.linspace(0, 1, n_pt)
+        segs_g.append(A_[None] + t[:, None] * (B_ - A_)[None])
+        L = np.linalg.norm((B_ - A_) @ Bm)
+        xs_g.append(x0g + t * L); x0g += L
+    print(f"  {mat}: points per segment (phonons): {[len(x) for x in xs_g]}")
     for j, particle in enumerate(("magnon", "phonon")):
         ax = axs[i, j]
         lines, vals = [], []
-        for seg, x in zip(segs, xs):
+        for seg, x in zip(*((segs, xs) if particle == "magnon" else (segs_g, xs_g))):
             E, Lg = G.at(particle, seg)
+            if particle == "phonon":      # shape-preserving curve through the exact grid values (no overshoot at crossings)
+                xd = np.linspace(x[0], x[-1], a.npath)
+                E = [PchipInterpolator(x, e)(xd) for e in E]
+                Lg = [PchipInterpolator(x, g_)(xd) for g_ in Lg]
+                x = xd
             for e, lg in zip(E, Lg):
                 pts = np.column_stack([x, e])
                 lines.append(np.stack([pts[:-1], pts[1:]], axis=1))
@@ -156,7 +184,11 @@ for i, (mat, d, N) in enumerate(data):
         ax.set_xticks([t[0] for t in ticks]); ax.set_xticklabels([t[1] for t in ticks])
         ax.set_ylabel(f"{'Magnon' if j == 0 else 'Phonon'} energy (meV)")
         cb = fig.colorbar(lc, ax=ax, pad=0.015, fraction=0.06)
-        cb.set_label(r"$\log_{10}\,\tau$ (ps)", fontsize=7.0)
+        lo_, hi_ = np.ceil(lc.get_array().min()), np.floor(lc.get_array().max())
+        ticks_ = np.arange(lo_, hi_ + 1)
+        cb.set_ticks(ticks_)
+        cb.set_ticklabels([rf"$10^{{{int(t)}}}$" for t in ticks_])
+        cb.set_label(r"Lifetime $\tau$ (ps)", fontsize=7.0)
         cb.ax.tick_params(labelsize=6.5, length=2.5)
         ax.text(0.04, 0.95, f"({'abcd'[2 * i + j]}) {NAME[mat]}", transform=ax.transAxes, va="top", ha="left", bbox=dict(fc="white", ec="none", alpha=0.85, pad=1.0))
 fig.tight_layout(pad=0.3, w_pad=0.8, h_pad=0.6)
