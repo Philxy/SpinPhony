@@ -11,7 +11,7 @@ import re
 import sys
 import numpy as np
 import matplotlib.pyplot as plt
-from matplotlib import font_manager, ticker
+from matplotlib import font_manager, ticker, colors as mcolors
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import conv_common as cc
@@ -35,6 +35,8 @@ _C = "Outputs/convergence/conv_20261110"
 ap.add_argument("runs", nargs="*", default=[f"{_C}/bccFe_N40_s0.4", f"{_C}/fccNi_N40_s0.4"], help="run folders (default: N=40, broadening 0.4 of bcc Fe and fcc Ni)")
 ap.add_argument("--compare", nargs="*", default=[], metavar="RUN", help="runs (same material order) drawn on top in black, e.g. coarser grid / larger broadening")
 ap.add_argument("--labels", nargs=2, default=None, metavar=("MAIN", "COMPARE"), help="legend labels of the two sets, e.g. '$N=40$, $\\sigma=0.1$' ...")
+ap.add_argument("--scatter", action="store_true", help="plot every mode as a point (default: 2D density, log counts)")
+ap.add_argument("--bins", type=int, nargs=2, default=[110, 90], metavar=("NE", "NG"), help="density bins in energy and log10(rate)")
 ap.add_argument("--out", default="Outputs/rates_pub/rates_mp")
 ap.add_argument("--size", type=float, nargs=2, default=[8.6, 8.0], metavar=("W_CM", "H_CM"))
 a = ap.parse_args()
@@ -60,7 +62,15 @@ for i, (mat, d) in enumerate(data):
             Ec, gc = q.energy_meV.to_numpy(float), q.gamma_mp.to_numpy(float)
             okc = (gc > FLOOR) & (Ec > 0)
             ax.scatter(Ec[okc], gc[okc], s=0.8, color=GREY, alpha=0.35, lw=0, rasterized=True, zorder=3)
-        ax.scatter(E[ok], g[ok], s=0.5, color=COL[mat], alpha=0.3, lw=0, rasterized=True, zorder=2)
+        if a.scatter or cmp:
+            ax.scatter(E[ok], g[ok], s=0.5, color=COL[mat], alpha=0.3, lw=0, rasterized=True, zorder=2)
+        else:
+            # density of modes in the (E, log gamma) plane: counts per bin on a log colour scale, white -> material colour
+            H, xe, ye = np.histogram2d(E[ok], np.log10(g[ok]), bins=a.bins)
+            rgb = np.array(mcolors.to_rgb(COL[mat]))
+            cm = mcolors.LinearSegmentedColormap.from_list("m", [0.35 * rgb + 0.65, rgb, 0.45 * rgb])     # light tint -> material colour -> dark
+            Hm = np.ma.masked_where(H == 0, H)
+            ax.pcolormesh(xe, 10.0 ** ye, Hm.T, cmap=cm, norm=mcolors.LogNorm(vmin=1, vmax=H.max()), rasterized=True, zorder=2, linewidth=0, edgecolors="none")
         ax.set_yscale("log")
         ax.yaxis.set_major_locator(ticker.LogLocator(base=10.0, numticks=12))
         ax.yaxis.set_minor_locator(ticker.LogLocator(base=10.0, subs=np.arange(2, 10) * 0.1, numticks=12))
