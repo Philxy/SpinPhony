@@ -17,6 +17,7 @@ from matplotlib import font_manager
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import conv_common as cc
+import phph
 
 serif = [f for f in ("Times New Roman", "Nimbus Roman", "Liberation Serif", "STIXGeneral", "DejaVu Serif") if any(f == x.name for x in font_manager.fontManager.ttflist)]
 plt.rcParams.update({
@@ -31,6 +32,20 @@ CM = 2.54
 NAME = {"bccFe": "bcc Fe", "fccNi": "fcc Ni"}
 COL = {"bccFe": "#1D4E89", "fccNi": "#C85A32"}
 _C = "Outputs/convergence/conv_20261110"
+MESH = {"bccFe": "Inputs/bccFe/grid_40x40x40.h5", "fccNi": "Inputs/fccNi/combined_40x40x40_fccNi.h5"}
+C_T, C_L = "#1D4E89", "#D9A400"
+
+
+def longitudinal(mesh, q_idx, branch):
+    """True where |e.q^|^2 > 0.5 (NaN-safe: Gamma -> False, flagged by the second return value)"""
+    h = phph.harmonic_from_h5(mesh)
+    fold = h.q_int / h.mesh
+    fold = fold - np.round(fold)
+    Q = (2 * np.pi * fold @ h.B)[q_idx]
+    qn = np.linalg.norm(Q, axis=1)
+    e = h.eig[q_idx, branch].real
+    fl = np.where(qn > 1e-9, (e * Q).sum(1) ** 2 / np.maximum(qn, 1e-12) ** 2, np.nan)
+    return fl > 0.5, np.isfinite(fl)
 
 ap = argparse.ArgumentParser()
 ap.add_argument("runs", nargs="*", default=[f"{_C}/bccFe_N40_s0.4", f"{_C}/fccNi_N40_s0.4"])
@@ -38,6 +53,7 @@ ap.add_argument("--T", type=float, default=300.0)
 ap.add_argument("--bin", type=float, default=1.0, help="energy bin width in meV")
 ap.add_argument("--out", default="Outputs/rates_pub/Gmp_spectral")
 ap.add_argument("--size", type=float, nargs=2, default=[8.6, 8.0], metavar=("W_CM", "H_CM"))
+ap.add_argument("--pol", action="store_true", help="split the contribution into transverse / longitudinal phonons (|e.q^|^2 > 0.5 = longitudinal, eigenvectors from the mesh file; needs Inputs/<material mesh>)")
 ap.add_argument("--no_cumulative", action="store_true")
 a = ap.parse_args()
 os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
@@ -58,7 +74,19 @@ for i, r in enumerate(a.runs):
     h, _ = np.histogram(E, bins=edges, weights=c)
     ctr = 0.5 * (edges[1:] + edges[:-1])
     ax = axs[i, 0]
-    ax.bar(ctr, h / a.bin / 1e16, width=a.bin, color=COL[mat], alpha=0.85, lw=0, zorder=2)
+    have_pol = a.pol and os.path.exists(MESH[mat])
+    if a.pol and not have_pol:
+        print(f"{mat}: mesh file {MESH[mat]} not found -> no polarisation split for this panel")
+    if have_pol:
+        isL, okq = longitudinal(MESH[mat], p.q_idx.to_numpy(int), p.branch.to_numpy(int))
+        hL, _ = np.histogram(E[isL & okq], bins=edges, weights=c[isL & okq])
+        hT, _ = np.histogram(E[~isL & okq], bins=edges, weights=c[~isL & okq])
+        ax.bar(ctr, hT / a.bin / 1e16, width=a.bin, color=C_T, lw=0, zorder=2, label="Transverse")
+        ax.bar(ctr, hL / a.bin / 1e16, width=a.bin, bottom=hT / a.bin / 1e16, color=C_L, lw=0, zorder=2, label="Longitudinal")
+        print(f"{mat}: share of G_mp: transverse {hT.sum() / h.sum():.3f}, longitudinal {hL.sum() / h.sum():.3f}")
+        ax.legend(frameon=False, loc="upper right", bbox_to_anchor=(0.88, 0.99), handlelength=1.2, borderaxespad=0.2, labelspacing=0.25)
+    else:
+        ax.bar(ctr, h / a.bin / 1e16, width=a.bin, color=COL[mat], alpha=0.85, lw=0, zorder=2)
     ax.set_ylabel(r"$g(E)$ ($10^{16}$ W m$^{-3}$ K$^{-1}$ meV$^{-1}$)", fontsize=7.2)
     ax.set_ylim(0, 1.32 * (h / a.bin / 1e16).max())          # headroom for the labels
     ax.text(0.04, 0.95, f"({'ab'[i]}) {NAME[mat]}, {a.T:g} K", transform=ax.transAxes, va="top", ha="left")
