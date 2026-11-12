@@ -75,6 +75,10 @@ def add_dual_framework_legends(ax):
 # ------------------------------------------------------------------ data
 tm = pd.read_csv(a.twotm).dropna()
 obs = pd.read_csv(os.path.join(a.run, "observables_dynamics.txt"), sep=r"\s+")
+if tm["Time(ps)"].iloc[-1] < obs.Time_ps.iloc[-1]:           # 2TM ends before the Boltzmann run: its (saturated) last values are held constant up to the end of the run
+    print(f"2TM ends at {tm['Time(ps)'].iloc[-1]:g} ps, continued with its last values to {obs.Time_ps.iloc[-1]:g} ps")
+    last = tm.iloc[[-1]].copy(); last["Time(ps)"] = obs.Time_ps.iloc[-1]
+    tm = pd.concat([tm, last], ignore_index=True)
 n_q = None
 pf = os.path.join(a.run, "params.txt")
 if os.path.exists(pf):
