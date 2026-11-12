@@ -154,16 +154,16 @@ def build(mid):
         if mid == "combined":
             host.scatter(x, y, s=0.6, alpha=0.3, color=MAG, linewidths=0, rasterized=True)
             host.scatter(pe, pT, s=0.6, alpha=0.3, color=PH, linewidths=0, rasterized=True)
-            host.hlines(np.nanmean(y), np.nanmin(x), np.nanmax(x), color=MAG, lw=0.9, zorder=5)
-            host.hlines(np.nanmean(pT), np.nanmin(pe), np.nanmax(pe), color=PH, lw=0.9, zorder=5)
+            host.hlines(np.nanmean(y), np.nanmin(x), np.nanmax(x), color=MAG, lw=1.0, linestyles=(0, (1, 1.6)), zorder=5)
+            host.hlines(np.nanmean(pT), np.nanmin(pe), np.nanmax(pe), color=PH, lw=1.0, linestyles=(0, (1, 1.6)), zorder=5)
         elif mid == "side":
             host.scatter(x, y, s=0.6, alpha=0.3, color=MAG, linewidths=0, rasterized=True)
-            host.hlines(np.nanmean(y), np.nanmin(x), np.nanmax(x), color=NEUT, lw=0.4, zorder=5)
+            host.hlines(np.nanmean(y), np.nanmin(x), np.nanmax(x), color=NEUT, lw=0.9, linestyles=(0, (1, 1.6)), zorder=5)
             axP[j].scatter(pe, pT, s=0.6, alpha=0.3, color=PH, linewidths=0, rasterized=True)
-            axP[j].hlines(np.nanmean(pT), np.nanmin(pe), np.nanmax(pe), color=NEUT, lw=0.4, zorder=5)
+            axP[j].hlines(np.nanmean(pT), np.nanmin(pe), np.nanmax(pe), color=NEUT, lw=0.9, linestyles=(0, (1, 1.6)), zorder=5)
         else:
             host.scatter(x, y, s=0.6, alpha=0.3, color=MAG, linewidths=0, rasterized=True)
-            host.hlines(np.nanmean(y), np.nanmin(x), np.nanmax(x), color=NEUT, lw=0.4, zorder=5)
+            host.hlines(np.nanmean(y), np.nanmin(x), np.nanmax(x), color=NEUT, lw=0.9, linestyles=(0, (1, 1.6)), zorder=5)
         host.set_ylim(lo - pad, hi + pad)
         (axP[j] if mid == "side" else host).text(0.97, 0.5, tag(Zs, i), transform=(axP[j] if mid == "side" else host).transAxes, ha="right", va="center", fontsize=6.5)
         for ax_ in ([host] + ([axP[j]] if mid == "side" else [])):
