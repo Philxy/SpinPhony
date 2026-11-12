@@ -125,7 +125,7 @@ def build(mid):
     for t in (axT, axM):
         plt.setp(t.get_xticklabels(), visible=False)
     for t in (axT, axM, axU):
-        t.set_xlim(0, None)
+        t.set_xlim(-0.05 * obs.Time_ps.max(), 1.05 * obs.Time_ps.max())      # room on both sides of the curves
 
     # (d) energy vs mode temperature, stacked in time
     ns = len(sel_s)
@@ -211,8 +211,8 @@ def build(mid):
 
     if not a.no_letters:                                                   # panel letters, placed where the data leave room
         axT.text(0.08, 0.96, "(a)", transform=axT.transAxes, va="top", ha="left")
-        axM.text(0.08, 0.96, "(b)", transform=axM.transAxes, va="top", ha="left")
-        axU.text(0.03, 0.16, "(c)", transform=axU.transAxes, va="bottom", ha="left")
+        axM.text(0.97, 0.55, "(b)", transform=axM.transAxes, va="top", ha="right")
+        axU.text(0.97, 0.16, "(c)", transform=axU.transAxes, va="bottom", ha="right")
         axE[0].text(0.03, 0.4, "(d)", transform=axE[0].transAxes, va="center", ha="left")
         if mid == "side":
             axP[0].text(0.03, 0.4, "(e)", transform=axP[0].transAxes, va="center", ha="left")
