@@ -123,3 +123,13 @@ class BandPath:
         T = 1.0 / np.maximum(inv, 1e-9)
         ok = np.isfinite(Tgrid)
         return np.clip(T, Tgrid[ok].min(), Tgrid[ok].max())
+
+
+def phonon_T(z, i, ecut=0.2):
+    """energies and mode temperatures of all phonon modes (all branches, flattened) at snapshot i; Gamma and modes below ecut dropped"""
+    Ep = z["w_phon"]
+    gi = int(z["gamma_idx"])
+    keep = (Ep > ecut) & (np.arange(Ep.shape[0]) != gi)[:, None]
+    T = np.stack([mode_T(Ep[:, b], z["n_phon"][i][:, b].astype(float)) for b in range(Ep.shape[1])], 1)
+    ok = keep & np.isfinite(T)
+    return Ep[ok], T[ok]
