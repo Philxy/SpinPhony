@@ -42,7 +42,7 @@ ap.add_argument("--ecut", type=float, default=0.2)
 ap.add_argument("--no_letters", action="store_true")
 ap.add_argument("--mid", nargs="+", default=["combined", "side"], choices=["magnons", "combined", "side"],
                 help="middle panel(s): magnons only (original), combined (magnon and phonon dots in the same panels, one mean line each) or side (magnons | phonons side by side, shared x and y); one figure per entry")
-ap.add_argument("--free_x", action="store_true", help="side-by-side version: separate energy axis for the phonons (default: shared x and y)")
+ap.add_argument("--share_x", action="store_true", help="side-by-side version: share the energy axis of magnons and phonons (default: own energy axis for the phonons, shared y)")
 a = ap.parse_args()
 os.makedirs(a.out, exist_ok=True)
 
@@ -141,7 +141,7 @@ def build(mid):
     for j in range(ns):
         axE.append(fig.add_subplot(gm[j, 0], sharex=axE[0] if axE else None, sharey=axE[0] if axE else None))
         if mid == "side":
-            share_x = axE[0] if not a.free_x else (axP[0] if axP else None)
+            share_x = axE[0] if a.share_x else (axP[0] if axP else None)
             axP.append(fig.add_subplot(gm[j, 1], sharex=share_x, sharey=axE[0]))
     for j, i in enumerate(sel_s):
         x, y = Em[keep], Tm_s[i][0][keep]
@@ -169,7 +169,7 @@ def build(mid):
             axP[j].tick_params(axis="y", labelleft=False, labelright=False, which="both", right=True)
     xm = xmax_m if mid != "magnons" or True else xmax_m
     axE[0].set_xlim(-0.05 * xm, 1.05 * xm)
-    if mid == "side" and a.free_x:
+    if mid == "side" and not a.share_x:
         axP[0].set_xlim(-0.05 * xmax_p, 1.05 * xmax_p)
     for ax_ in [axE[-1]] + ([axP[-1]] if mid == "side" else []):
         ax_.tick_params(axis="x", which="both", direction="out", top=False)
