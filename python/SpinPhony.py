@@ -16,7 +16,7 @@ except ImportError:
 
 class CrystalDataSoA:
     def __init__(self, hdf5_filename, exchange_filename, slc_files=None, lattice_constant=1.0, anisotropy=0.01,
-                 include_slc=True):
+                 include_slc=True, snap_bonds=False):
         # Master switch for the spin-lattice coupling blocks in the BdG
         # Hamiltonian. False leaves the magnon and phonon sectors uncoupled, so
         # the "hybrid" modes reduce to bare magnons and bare phonons. Read by
@@ -37,6 +37,10 @@ class CrystalDataSoA:
             self.dyn_mat_phon = f['dynamical_matrices'][:]
 
         self.phon_branches = 3 * self.l_atoms
+        self.snap_bonds = snap_bonds
+        self.bond_mismatch = self._bond_lattice_mismatch(self.jij_interactions[:, 0:3], lattice_constant)
+        if snap_bonds:
+            self.jij_interactions[:, 0:3] = self._snap_to_lattice(self.jij_interactions[:, 0:3], lattice_constant, "Jij")
         self.mag_indices = np.where(np.abs(self.mag_moments) > 1e-2)[0]
         self.n_mag_branches = len(self.mag_indices)
 
@@ -125,6 +129,36 @@ class CrystalDataSoA:
         self._compute_hybrid_group_velocities()
 
 
+    def _bond_lattice_mismatch(self, r_units, lattice_constant):
+        """largest deviation (fractional) of r * lattice_constant from a lattice vector of the MESH cell (one-atom cells; else nan)"""
+        if self.l_atoms != 1:
+            return float("nan")
+        A = np.linalg.inv(self.reciprocal_lattice).T          # rows: primitive vectors of the mesh cell (length units)
+        f = (np.asarray(r_units) * lattice_constant) @ np.linalg.inv(A)
+        return float(np.max(np.abs(f - np.round(f)))) if len(f) else 0.0
+
+    def _snap_to_lattice(self, r_units, lattice_constant, what):
+        """--snap_bonds: replace every bond vector r (in units of lattice_constant) by the nearest lattice vector of the mesh cell,
+        so that the magnon / spin-lattice Fourier sums are periodic on the phonon mesh (e(k + G) = e(k), e(-k) = e(k)). Only for
+        one-atom primitive cells, where every bond IS a lattice vector; the config lattice constant then drops out of all phases."""
+        if self.l_atoms != 1:
+            raise SystemExit(f"--snap_bonds is implemented for one-atom primitive cells (this mesh has {self.l_atoms} atoms).")
+        A = np.linalg.inv(self.reciprocal_lattice).T
+        r = np.asarray(r_units, dtype=np.float64)
+        f = (r * lattice_constant) @ np.linalg.inv(A)
+        fn = np.round(f)
+        r_new = (fn @ A) / lattice_constant
+        L0 = np.linalg.norm(r, axis=1); L1 = np.linalg.norm(r_new, axis=1)
+        nz = L0 > 1e-9
+        rel = float(np.max(np.abs(L1[nz] / L0[nz] - 1))) if nz.any() else 0.0
+        if np.any(L1[~nz] > 1e-9):
+            raise SystemExit(f"--snap_bonds: a zero {what} vector was snapped to a non-zero lattice vector - bug")
+        print(f" -> snap_bonds ({what}): {len(r)} vectors snapped to mesh lattice vectors; max fractional deviation was "
+              f"{np.max(np.abs(f - fn)) if len(r) else 0:.4f}, max relative length change {rel:.4f}")
+        if rel > 0.05:
+            raise SystemExit(f"--snap_bonds: {what} vectors differ by > 5% from the mesh lattice - wrong cell setting, refusing.")
+        return r_new
+
     def print_summary(self):
         """Prints a verification summary of the loaded SoA data."""
         print("\n" + "="*50)
@@ -135,6 +169,12 @@ class CrystalDataSoA:
         print(f" Phonon Branches   : {self.phon_branches}")
         print(f" Magnon Branches   : {self.n_mag_branches}")
         print(f" Jij Elements      : {self.jij_interactions.shape[0]}")
+        bm = getattr(self, "bond_mismatch", float("nan"))
+        if np.isfinite(bm):
+            print(f" Jij bond vs mesh lattice : max fractional deviation {bm:.4f}"
+                  + (" (snapped, --snap_bonds)" if getattr(self, "snap_bonds", False) else
+                     ("  WARNING: bonds x lattice_constant are not lattice vectors of the mesh cell -> e(k) is not periodic on the "
+                      "mesh (use --snap_bonds)" if bm > 1e-3 else "")))
         
         if hasattr(self, 'slc_axis'):
             print(f" SLC Tensors       : {self.slc_axis.shape[0]} interactions loaded")
@@ -197,8 +237,13 @@ class CrystalDataSoA:
         
         # Convert to strict NumPy arrays and apply unit conversions
         self.slc_axis = np.array(temp_axis, dtype=np.int32)
-        self.slc_rij = np.array(temp_rij, dtype=np.float64) * lattice_constant
-        self.slc_rik = np.array(temp_rik, dtype=np.float64) * lattice_constant
+        rij_u = np.array(temp_rij, dtype=np.float64)
+        rik_u = np.array(temp_rik, dtype=np.float64)
+        if getattr(self, "snap_bonds", False):
+            rij_u = self._snap_to_lattice(rij_u, lattice_constant, "SLC r_ij")
+            rik_u = self._snap_to_lattice(rik_u, lattice_constant, "SLC r_ik")
+        self.slc_rij = rij_u * lattice_constant
+        self.slc_rik = rik_u * lattice_constant
         self.slc_J = np.array(temp_J, dtype=np.float64) / BOHR_TO_ANGSTROM
         self.slc_types = np.array(temp_types, dtype=np.int32)
 
@@ -4979,7 +5024,7 @@ class HybridDynamicsDiagnostics:
 def run_hybrid_dynamics(out_dir, crystal_data, d_chan_indices, d_chan_weights, d_channel_count,
                         num_channels, max_channels, total_loops, N_points, T_mag_init, T_phon_init, dt, steps,
                         obs_every, spec_every, gamma_lifetime_ref, n_ref_equilibrium, threads_per_block=256,
-                        pump=None, n_snapshots=40):
+                        pump=None, n_snapshots=40, magmag=None):
     """
     Time integration of the hybrid collision integral (see the header of this section) on the c_type 0 channels
     of the full-BZ hybrid-path scan. Initial state: the quasi-equilibrium ansatz of the theory,
@@ -5104,6 +5149,17 @@ def run_hybrid_dynamics(out_dir, crystal_data, d_chan_indices, d_chan_weights, d
           f"({acc0[0] / E0_cell:+.3e} /ps of E_tot/cell), dN_hyb/dt = {acc0[5]:+.3e} /ps, dS/dt = {acc0[8]:+.3e} k_B/ps per cell")
     print("   (should be ~0; a positive dE_tot/dt is the heating of the Gaussian-broadened delta - it shrinks with "
           "min_sigma/smearing. Test: T_mag = T_phon must keep E_tot and M/M_eq flat.)")
+    mm_flux_file = None
+    if magmag is not None:
+        print(" Four-magnon scattering in the hybrid basis (--magmag): magnon-weighted hybrid modes, normal magnon block of the "
+              "Bogoliubov vectors (theory/magmag.txt, python/magmag_gpu.py)")
+        magmag.scan_events()
+        g_mm_max, _ = magmag.startup_checks(T_mag_init, label=" (hybrid basis)")
+        print(f"   largest four-magnon rate {g_mm_max:.4g} ps^-1: dt * gamma_max = {dt * g_mm_max:.3g}")
+        if dt * g_mm_max > 0.2:
+            print("   WARNING: dt * gamma_max(four-magnon) > 0.2 - the explicit Euler step is likely unstable / inaccurate.")
+        mm_flux_file = open(f"{out_dir}/magmag_flux.csv", "w")
+        mm_flux_file.write("step,time_ps,dN_mm_dt_per_cell,dE_mm_dt_meV_per_ps_cell,sum_abs_R_per_cell,entropy_prod_per_ps_cell\n")
     print(f" Integrating {steps:,} steps of {dt:g} ps = {steps * dt:.4g} ps; diagnostics every {obs_every} steps")
 
     n_obs_total = max(1, steps // max(1, obs_every))
@@ -5118,6 +5174,10 @@ def run_hybrid_dynamics(out_dir, crystal_data, d_chan_indices, d_chan_weights, d
             d_chan_indices, d_chan_weights, d_channel_count, d_n, d_eps, d_wm, d_wp, d_sz, d_lz,
             N_points, diag.inv_bin_width, nbins, d_acc, d_fb, d_fs)
         cuda.synchronize()
+        if mm_flux_file is not None:
+            fl = magmag.flux(d_n)
+            mm_flux_file.write(f"{step},{t:.8e},{fl[0]:.6e},{fl[1]:.6e},{fl[2]:.6e},{fl[3]:.6e}\n")
+            mm_flux_file.flush()
         row = diag.record(step, t, d_n.copy_to_host(), d_acc.copy_to_host(), d_fb.copy_to_host(), d_fs.copy_to_host())
         if (diag.count - 1) % print_every == 0:
             e0 = diag.first["E_tot"]
@@ -5131,12 +5191,16 @@ def run_hybrid_dynamics(out_dir, crystal_data, d_chan_indices, d_chan_weights, d
     for step in range(steps):
         phase_2_time_step_hybrid[blocks_eval, threads_per_block](
             d_chan_indices, d_chan_weights, d_channel_count, d_n, d_dn, N_points)
+        if magmag is not None:
+            magmag.time_step(d_n, d_dn, threads_per_block)
         cuda.synchronize()
         if step % obs_every == 0:
             run_diag(step, t_now)
         apply_euler_hybrid[blocks_euler, threads_per_block](d_n, d_dn, dt)
         t_now += dt
     run_diag(steps, t_now)
+    if mm_flux_file is not None:
+        mm_flux_file.close()
     snap_saved = diag.save_snapshots(
         f"{out_dir}/occupation_snapshots.npz",
         extra=dict(q_frac=crystal_data.q_grid.astype(np.float64) / crystal_data.mesh,
@@ -5348,6 +5412,31 @@ if __name__ == "__main__":
     parser.add_argument("--bare_only", action="store_true",
                         help="stop right after the bare path_lifetimes.csv is written (no hybrid scans, no dynamics); a channel-buffer overflow is then "
                              "fatal. For convergence scans (Submit_convergence/).")
+    parser.add_argument("--magmag", action="store_true",
+                        help="Add FOUR-MAGNON (exchange magnon-magnon) scattering (theory/magmag.txt, python/magmag_gpu.py): RTA rates of all "
+                             "grid magnons at T_mag (magmag_rates.csv; with --full_bz also a gamma_mm_ps-1 column in path_lifetimes.csv, "
+                             "gamma_ps-1 becomes the total) and the full four-magnon collision integral in the bare dynamics (or, with "
+                             "--hybrid_dynamics, in the magnon-polaron dynamics: magnon-weighted hybrid modes). Needs a magnon dispersion that "
+                             "is periodic on the mesh (--snap_bonds when the Jij bonds are not lattice vectors of the mesh cell). Gaussian "
+                             "width: symmetrised adaptive width (smearing) floored at min_sigma.")
+    parser.add_argument("--magmag_vertex", choices=["onshell", "bare"], default="onshell",
+                        help="four-magnon vertex: 'onshell' (default, one magnetic sublattice: |W_A W_B|/4, equal to the HP vertex on the "
+                             "energy shell and Goldstone-safe inside the Gaussian width) or 'bare' (HP vertex of theory/magmag.txt)")
+    parser.add_argument("--magmag_targets", choices=["ibz", "all"], default="ibz",
+                        help="RTA rates of the irreducible k-points (point-group unfolded; one magnetic sublattice) or of every k-point")
+    parser.add_argument("--magmag_buffer_gb", type=float, default=40.0,
+                        help="upper limit (GB, 24 bytes per event) of the four-magnon event list of the dynamics")
+    parser.add_argument("--magmag_wmin", type=float, default=1e-3,
+                        help="--hybrid_dynamics: hybrid modes with magnon weight below this take no part in four-magnon scattering")
+    parser.add_argument("--conserve_energy", action="store_true",
+                        help="Bare dynamics: exact energy conservation of every scattering process (magnon-phonon incl. relativistic, three-phonon, "
+                             "four-magnon) by projecting its broadened dn/dt onto the energy (and, magnons, number) conserving subspace in the "
+                             "entropy metric, delta_i = (lambda_E eps_i + lambda_N) n_i (n_i + 1) (python/energy_projection.py). The raw energy "
+                             "error of each process is written to energy_projection.csv. Off by default (reproduces earlier runs).")
+    parser.add_argument("--snap_bonds", action="store_true",
+                        help="Snap the Jij (and spin-lattice r_ij, r_ik) bond vectors x lattice_constant to the nearest lattice vectors of the "
+                             "mesh cell (one-atom cells). Without it a config lattice constant that differs from the cell of the mesh file "
+                             "(bcc Fe: 2.8665 vs 2.838 A) makes e(k) non-periodic on the mesh (e(k+G) != e(k), e(-k) != e(k)).")
     parser.add_argument("--dynamics_only", action="store_true",
                         help="Skip all path / hybrid-path lifetime work and the G_mp grid; run only "
                              "the bare magnon-phonon channel scan and the time integration.")
@@ -5407,6 +5496,12 @@ if __name__ == "__main__":
     print(f"==================================================")
 
     print(f" SLC       : {'ON' if not args.no_slc else 'OFF (--no_slc)'}")
+    # --magmag needs a magnon dispersion that is periodic on the mesh: it switches the bond snapping on for the WHOLE run (magnon
+    # energies, gradients, BdG block and spin-lattice phases), so the magnon-phonon results of a --magmag run differ from a run without.
+    snap_bonds = bool(args.snap_bonds or args.magmag)
+    print(f" SNAP_BONDS: {'ON' + (' (automatic: --magmag)' if args.magmag and not args.snap_bonds else ' (--snap_bonds)') if snap_bonds else 'off'}"
+          + ("  -> Jij / SLC bond vectors snapped to mesh lattice vectors; magnon-phonon results differ from runs without snapping"
+             if snap_bonds else ""))
     print(f"==================================================")
 
     crystal_data = CrystalDataSoA(
@@ -5416,6 +5511,7 @@ if __name__ == "__main__":
         lattice_constant=lattice_constant,
         anisotropy=anisotropy,
         include_slc=not args.no_slc,
+        snap_bonds=snap_bonds,
     )
     
     if args.test_slc_aniso:
@@ -5448,6 +5544,34 @@ if __name__ == "__main__":
         raise SystemExit("--pump_E / --pump_dn need --pump (name the mode(s) to pump; list them with --pump_list).")
 
     gpu_data = crystal_data.push_to_gpu()
+
+    # ---- four-magnon scattering (--magmag): tables, RTA rates at T_mag on the grid ----------------------------------------------
+    mm_bare = None
+    gamma_mm_grid = None
+    if args.magmag:
+        import magmag_gpu
+        _gidx = int(crystal_data.grid_map[0, 0, 0])
+        print("\n" + "=" * 70 + "\n FOUR-MAGNON SCATTERING (--magmag)\n" + "=" * 70)
+        mm_bare = magmag_gpu.MagMag(crystal_data, lattice_constant, basis="bare", base_smearing=smearing, min_sigma=min_sigma,
+                                    e_cut=BARE_MIN_SCATTERING_ENERGY, gamma_idx=_gidx, vertex=args.magmag_vertex)
+        _n_mm = magmag_gpu.bose(mm_bare.eps, T_mag_init)
+        _n_mm[mm_bare.act == 0] = 0.0
+        import time as _time
+        _t0 = _time.time()
+        gamma_mm_grid, _jdos_mm = mm_bare.rates(_n_mm, targets=args.magmag_targets)
+        print(f" -> four-magnon RTA rates at T_mag = {T_mag_init} K ({_time.time() - _t0:.1f} s): mean "
+              f"{gamma_mm_grid[mm_bare.act == 1].mean():.4e}, max {gamma_mm_grid[mm_bare.act == 1].max():.4e} ps^-1")
+        _qf = crystal_data.q_grid / crystal_data.mesh
+        with open(f"{out_dir}/magmag_rates.csv", "w") as _f:
+            _f.write(f"# four-magnon RTA rates (theory/magmag.txt), T_mag = {T_mag_init} K, n_BE mu = 0, smearing {smearing}, min_sigma "
+                     f"{min_sigma} meV, vertex {mm_bare.vertex}, mesh {tuple(crystal_data.mesh)}, S = {mm_bare.S}, snap_bonds "
+                     f"{args.snap_bonds}\nq_idx,qx,qy,qz,branch,energy_meV,gamma_mm_ps-1,tau_ps,jdos_per_meV\n")
+            for _k in range(crystal_data.N):
+                for _b in range(mm_bare.B):
+                    _g = gamma_mm_grid[_k, _b]
+                    _f.write(f"{_k},{_qf[_k, 0]:.6f},{_qf[_k, 1]:.6f},{_qf[_k, 2]:.6f},{_b},{mm_bare.eps[_k, _b]:.6f},{_g:.6e},"
+                             f"{(1.0 / _g if _g > 0 else float('inf')):.6e},{_jdos_mm[_k, _b]:.6e}\n")
+        print(f"-> Saved four-magnon RTA rates to {out_dir}/magmag_rates.csv")
 
     gamma_idx = int(crystal_data.grid_map[0, 0, 0])
 
@@ -5526,6 +5650,9 @@ if __name__ == "__main__":
         if nb_mag > 1:
             print(f" -> U: anomalous (Bogoliubov) block max {_uinf['max_anomalous']:.2e}, band energies vs w_mag max diff {_uinf['max_energy_mismatch']:.2e} meV; "
                   f"sublattice positions tau (A): {np.round(mag_tau_cpu, 4).tolist()}, bond deviation from tau_j - tau_i + R: {_tau_dev:.3f} (fractional)")
+            if _tau_dev > 0.1:
+                raise SystemExit(f"The Jij bond vectors are not consistent with the cell of the mesh file (deviation {_tau_dev:.3f} of a lattice vector from tau_j - tau_i + R, "
+                                 f"expected ~0.01): the mesh was computed in a different cell setting than the Jij / spin-lattice tensor. Refusing to run.")
             if _uinf["max_anomalous"] > 1e-6:
                 print(" WARNING: the magnon Hamiltonian has anomalous (b b) terms: U alone is not the full Bogoliubov transformation (the tex assumes none).")
         d_mag_U_grid = cuda.to_device(mag_U_grid_cpu)
@@ -5698,6 +5825,18 @@ if __name__ == "__main__":
             print(f" -> phph: mean phonon rate {gamma_phph_cpu.mean():.4e} ps^-1 (max {gamma_phph_cpu.max():.4e}); "
                   f"sum gamma_phph / sum gamma_(magnon-phonon) = {gamma_phph_cpu.sum() / max(gamma_phon_exch_cpu.sum() + gamma_phon_rel_cpu.sum(), 1e-300):.3e}")
 
+        # four-magnon RTA rates (--magmag): on the path only when the path is the grid (--full_bz)
+        gamma_mm_path = np.zeros((N_path, crystal_data.n_mag_branches))
+        if args.magmag:
+            if args.full_bz:
+                gamma_mm_path = gamma_mm_grid.copy()
+                gamma_mag_path_cpu = gamma_mag_path_cpu + gamma_mm_path            # gamma_ps-1 becomes the total
+                print(f" -> magmag: sum gamma_mm / sum gamma_(magnon-phonon) over the magnons = "
+                      f"{gamma_mm_path.sum() / max(gamma_mag_exch_cpu.sum() + gamma_mag_rel_cpu.sum(), 1e-300):.3e}")
+            else:
+                print(" NOTE --magmag: path_lifetimes.csv of a high-symmetry path does not contain the four-magnon rates (they live on the "
+                      "grid: magmag_rates.csv); use --full_bz to have them in path_lifetimes.csv.")
+
         path_dist, label_comment = crystal_data.get_path_distance_info()
 
         # --- Observables for the BARE modes, same conventions as
@@ -5726,7 +5865,8 @@ if __name__ == "__main__":
             f.write("q_idx,qx,qy,qz,particle,branch,energy_meV,gamma_ps-1,tau_ps,"
                     "phon_character,mag_character,phon_AM_z_hbar,spin_AM_z_hbar,path_dist"
                     + (",gamma_exch_ps-1,gamma_rel_ps-1" if (args.relativistic or args.phph) else "")
-                    + (",gamma_phph_ps-1" if args.phph else "") + "\n")
+                    + (",gamma_phph_ps-1" if args.phph else "")
+                    + (",gamma_mm_ps-1" if (args.magmag and args.full_bz) else "") + "\n")
 
             # Magnons
             for i in range(N_path):
@@ -5740,6 +5880,7 @@ if __name__ == "__main__":
                     spin_AM = S_q[b, b].real
                     extra = (f",{gamma_mag_exch_cpu[i, b]:.6e},{gamma_mag_rel_cpu[i, b]:.6e}" if (args.relativistic or args.phph) else "")
                     extra += (f",{0.0:.6e}" if args.phph else "")
+                    extra += (f",{gamma_mm_path[i, b]:.6e}" if (args.magmag and args.full_bz) else "")
                     f.write(f"{i},{qx:.6f},{qy:.6f},{qz:.6f},magnon,{b},{energy:.6f},{gamma:.6e},{tau:.6e},"
                             f"{0.0:.6f},{1.0:.6f},{0.0:.6e},{spin_AM:.6e},{path_dist[i]:.6f}{extra}\n")
 
@@ -5756,6 +5897,7 @@ if __name__ == "__main__":
                     phon_AM = np.vdot(e, _L_ph @ e).real
                     extra = (f",{gamma_phon_exch_cpu[i, b]:.6e},{gamma_phon_rel_cpu[i, b]:.6e}" if (args.relativistic or args.phph) else "")
                     extra += (f",{gamma_phph_cpu[i, b]:.6e}" if args.phph else "")
+                    extra += (f",{0.0:.6e}" if (args.magmag and args.full_bz) else "")
                     f.write(f"{i},{qx:.6f},{qy:.6f},{qz:.6f},phonon,{b},{energy:.6f},{gamma:.6e},{tau:.6e},"
                             f"{1.0:.6f},{0.0:.6f},{phon_AM:.6e},{0.0:.6e},{path_dist[i]:.6f}{extra}\n")
 
@@ -5947,7 +6089,10 @@ if __name__ == "__main__":
             path_hyb_num_channels, max_path_hyb_channels, total_path_hyb_loops, N_points,
             T_mag_init, T_phon_init, dt, steps, args.obs_every, args.spec_every,
             gamma_hyb_path_cpu, n_hyb_cpu, threads_per_block=threads_per_block,
-            pump=pump, n_snapshots=args.snapshots
+            pump=pump, n_snapshots=args.snapshots,
+            magmag=(magmag_gpu.MagMag(crystal_data, lattice_constant, basis="hybrid", base_smearing=smearing, min_sigma=min_sigma,
+                                      e_cut=HYB_MIN_ENERGY, gamma_idx=int(crystal_data.grid_map[0, 0, 0]), vertex=args.magmag_vertex,
+                                      w_min=args.magmag_wmin) if args.magmag else None)
         )
         print("Hybrid dynamics complete; the bare-basis scan and dynamics are skipped.")
         sys.exit(0)
@@ -6096,10 +6241,38 @@ if __name__ == "__main__":
                 print(f" Start-up check phph: gamma_dyn / gamma_lifetime median {np.median(g_dyn[ok] / gamma_phph_cpu[ok]):.4f} "
                       f"(1 expected; thermal n_BE at T_phon)")
 
+    # ====== Four-magnon events (--magmag): canonical {a,b}|{c,d} events of the full collision integral ======
+    mm_flux_file = None
+    if args.magmag:
+        print("\nScanning the four-magnon phase space for the dynamics ...", flush=True)
+        mm_bare.scan_events(buffer_gb=args.magmag_buffer_gb)
+        _gt = gamma_mm_grid if args.magmag_targets in ("ibz", "all") else None
+        _gmax_mm, _ = mm_bare.startup_checks(T_mag_init, gamma_targets=_gt)
+        print(f"   largest four-magnon rate {_gmax_mm:.4g} ps^-1: dt * gamma_max = {dt * _gmax_mm:.3g} "
+              f"(explicit Euler needs << 1; suggested dt ~ {0.05 / max(_gmax_mm, 1e-30):.3g} ps)")
+        if dt * _gmax_mm > 0.2:
+            print("   WARNING: dt * gamma_max(four-magnon) > 0.2 - the explicit Euler step is likely unstable / inaccurate.")
+        mm_flux_file = open(f"{out_dir}/magmag_flux.csv", "w")
+        mm_flux_file.write("step,time_ps,dN_mm_dt_per_cell,dE_mm_dt_meV_per_ps_cell,sum_abs_R_per_cell,entropy_prod_per_ps_cell\n")
+
     # ====== Lifetime and scattering rate phase ======
 
     d_dn_mag = cuda.to_device(np.zeros(N_points * crystal_data.n_mag_branches, dtype=np.float64))
     d_dn_phon = cuda.to_device(np.zeros(N_points * crystal_data.phon_branches, dtype=np.float64))
+
+    projector = None
+    ep_file = None
+    if args.conserve_energy:
+        import energy_projection
+        projector = energy_projection.EnergyProjector(
+            gpu_data["w_mag"], gpu_data["w_phon"], N_points * crystal_data.n_mag_branches, N_points * crystal_data.phon_branches,
+            N_points, BARE_MIN_SCATTERING_ENERGY, has_pp=bool(args.phph), has_mm=bool(args.magmag))
+        print(f"\n CONSERVE_ENERGY: ON - every process (magnon-phonon{' + relativistic' if args.relativistic else ''}"
+              f"{', three-phonon' if args.phph else ''}{', four-magnon' if args.magmag else ''}) projected onto exact energy conservation "
+              f"(entropy-metric projection, python/energy_projection.py); raw energy errors -> energy_projection.csv")
+        ep_file = open(f"{out_dir}/energy_projection.csv", "w")
+        ep_file.write("step,time_ps,dEdt_raw_mp_meV_ps_cell,dEdt_raw_pp_meV_ps_cell,dEdt_raw_mm_meV_ps_cell,dEmag_dt_mp_meV_ps_cell,"
+                      "dNmag_dt_mp_per_ps_cell,dEdt_after_meV_ps_cell,dNmag_dt_after_per_ps_cell\n")
 
     # Allocate dedicated arrays for the scattering rates
     # Shape flattened to match the atomic add logic: (N_points * branches)
@@ -6228,6 +6401,10 @@ if __name__ == "__main__":
                 N_points, diag.inv_bin_width, diag.n_bins, d_acc, d_flux_branch, d_flux_spec
             )
         cuda.synchronize()
+        if mm_flux_file is not None:
+            _fl = mm_bare.flux(d_n_mag)
+            mm_flux_file.write(f"{step},{t:.8e},{_fl[0]:.6e},{_fl[1]:.6e},{_fl[2]:.6e},{_fl[3]:.6e}\n")
+            mm_flux_file.flush()
         diag.record(step, t, d_n_mag.copy_to_host(), d_n_phon.copy_to_host(),
                     d_acc.copy_to_host(), d_flux_branch.copy_to_host(), d_flux_spec.copy_to_host())
     
@@ -6254,11 +6431,19 @@ if __name__ == "__main__":
                 d_nc_indices_active, d_nc_weights_active, d_nc_count,
                 d_n_mag, d_n_phon, d_dn_mag, d_dn_phon, N_points)
         if num_pp > 0:
-            phph_gpu.phph_time_step[blocks_pp, threads_per_block](d_pp_idx, d_pp_w, d_pp_count, d_n_phon, d_dn_phon, N_points)
+            phph_gpu.phph_time_step[blocks_pp, threads_per_block](d_pp_idx, d_pp_w, d_pp_count, d_n_phon,
+                                                                  projector.d_dn_pp if projector is not None else d_dn_phon, N_points)
+        if mm_bare is not None:
+            mm_bare.time_step(d_n_mag, projector.d_dn_mm if projector is not None else d_dn_mag, threads_per_block)
+        if projector is not None:
+            projector.apply(d_n_mag, d_n_phon, d_dn_mag, d_dn_phon)
         cuda.synchronize()
 
-            
         if step % args.obs_every == 0:
+            if ep_file is not None:
+                _after = projector.verify(d_n_mag, d_n_phon, d_dn_mag, d_dn_phon)
+                ep_file.write(f"{step},{current_time:.8e}," + ",".join(f"{v:.6e}" for v in projector.last) + f",{_after[0]:.3e},{_after[1]:.3e}\n")
+                ep_file.flush()
             run_diagnostics(step, current_time)
             if step in snap_steps:
                 take_snapshot(step, current_time)
@@ -6272,6 +6457,10 @@ if __name__ == "__main__":
 
     run_diagnostics(steps, current_time)       # final state
     diag.close()
+    if ep_file is not None:
+        ep_file.close()
+    if mm_flux_file is not None:
+        mm_flux_file.close()
     np.savez(f"{out_dir}/final_populations.npz", n_mag=d_n_mag.copy_to_host(), n_phon=d_n_phon.copy_to_host(),
              w_mag=crystal_data.w_mag, w_phon=crystal_data.w_phon, time_ps=current_time)
     if snap_steps:
