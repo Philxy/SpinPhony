@@ -73,7 +73,7 @@ def load(d):
     ex, rl, pp, tot = num("gamma_exch_ps-1"), num("gamma_rel_ps-1"), num("gamma_phph_ps-1"), num("gamma_ps-1")
     cons = ex if ex is not None else tot - (pp if pp is not None else 0.0)
     return pd.DataFrame({"particle": df.particle, "E": df.energy_meV.to_numpy(float), "cons": cons,
-                         "rel": rl if rl is not None else np.zeros(len(df))}), rl is not None
+                         "rel": rl if rl is not None else np.zeros(len(df)), "phph": pp if pp is not None else np.zeros(len(df))}), rl is not None
 
 
 def style():
@@ -93,6 +93,9 @@ def keep(df, part, ch):
     if m.any() and CUT["plow"] > 0:
         m &= df[ch] >= np.percentile(df[ch][m], CUT["plow"])
     return m
+
+
+YLIM = dict(min=None, max=None)      # user override of the y limits (--ymin / --ymax, ps^-1) of every panel
 
 
 GUIDE = dict(on=False, e1=(100.0, 200.0), e2={"bccFe": (400.0, np.inf), "fccNi": (300.0, np.inf)})   # energy windows (meV) of the E^1 / E^2 guide lines
@@ -148,7 +151,8 @@ def ylim_of(data):
                 v = df[ch][keep(df, part, ch)]
                 if len(v):
                     lo.append(v.min()); hi.append(v.max())
-    return (min(lo) / 3, max(hi) * 4) if lo else (1e-6, 1e3)
+    y0, y1 = (min(lo) / 3, max(hi) * 4) if lo else (1e-6, 1e3)
+    return (YLIM["min"] if YLIM["min"] is not None else y0, YLIM["max"] if YLIM["max"] is not None else y1)
 
 
 def finish(fig, out, pdf):
@@ -224,6 +228,27 @@ def make_all(data, mats, sigma, a):
         finish(fig, os.path.join(a.out_dir, f"lifetimes_E_split_part_x_chan_{m}_{tag}"), a.pdf)
 
 
+def add_power_lines(ax, E0, g0, lo, hi, a, tag=""):
+    """gamma = g0 (E / E0)^n lines for n = 1 (--line_E1, solid) and n = 2 (--line_E2, dashed), black, over [lo, hi] meV (--line_range overrides)."""
+    if a.line_range is not None:
+        lo, hi = a.line_range
+    E = np.geomspace(max(lo, 1e-3), hi, 100)
+    for n, ls, on in ((1, "-", a.line_E1), (2, "--", a.line_E2)):
+        if on:
+            ax.plot(E, g0 * (E / E0) ** n, "k", ls=ls, lw=1.0, zorder=6, label=rf"$\propto E^{n}$" + tag)
+
+
+def anchor_cons_magnon(df, a):
+    """(E0, g0) the lines pass through: --Eref / --gref if given, else the median of the conserving magnon rates within +-20 % of --Eref"""
+    if a.gref is not None:
+        return a.Eref, a.gref
+    w = keep(df, "magnon", "cons") & (abs(df.E - a.Eref) < 0.2 * a.Eref)
+    if not w.any():
+        w = keep(df, "magnon", "cons")
+        return float(df.E[w].median()), float(df["cons"][w].median())
+    return a.Eref, float(np.median(df["cons"][w]))
+
+
 PCOL = {"magnon": "#d95f02", "phonon": "#1f77b4"}      # magnons: dark tab-orange, phonons: tab-blue
 RCOL = {"magnon": "#7b3294", "phonon": "#1b9e55"}      # non-conserving (relativistic) rates: magnons purple, phonons green
 
@@ -234,7 +259,7 @@ def make_F(data, mats, sigma, a):
     Optional reference lines gamma ~ E, E^2 with --ref_lines (log-log version, through the magnon median at --Eref)."""
     yl = ylim_of({m: data[m] for m in mats})
     tag = f"N{a.N}_s{sigma:g}" + ("_loglog" if LOGX["on"] else "")
-    fig, axs = plt.subplots(1, 2, figsize=(10/2.52, 8/2.52), sharex=True, sharey=True)
+    fig, axs = plt.subplots(1, 2, figsize=(10/2.52, 8/2.52 * a.hscale), sharex=True, sharey=True)
     for i, (ax, m) in enumerate(zip(axs, mats)):
         df = data[m]
         for part in ("phonon", "magnon"):            # magnons on top
@@ -248,12 +273,9 @@ def make_F(data, mats, sigma, a):
                 if k.any():
                     ax.scatter(df.E[k], df["rel"][k], marker=PART[part][1], s=a.size * 2, color=RCOL[part], alpha=a.alpha_rel, linewidths=0, rasterized=True)
                 ax.scatter([], [], marker=PART[part][1], s=24, color=RCOL[part], label=PART[part][0] + ", relativistic")
-        if LOGX["on"] and a.ref_lines:
-            w = keep(df, "magnon", "cons") & (abs(df.E - a.Eref) < 0.2 * a.Eref)
-            if w.any():
-                g0 = float(np.median(df["cons"][w])); E = np.geomspace(a.Eref / 20, df.E.max(), 100)
-                ax.plot(E, g0 * E / a.Eref, "k-", lw=1.0, zorder=5, label=r"$\propto E$")
-                ax.plot(E, g0 * (E / a.Eref) ** 2, "k--", lw=1.0, zorder=5, label=r"$\propto E^2$")
+        if a.line_E1 or a.line_E2:
+            E0, g0 = anchor_cons_magnon(df, a)
+            add_power_lines(ax, E0, g0, a.xmin, float(df.E.max()), a)
         ax.set_yscale("log"); ax.set_ylim(*yl)
         if LOGX["on"]:
             ax.set_xscale("log")
@@ -272,6 +294,58 @@ def make_F(data, mats, sigma, a):
     finish(fig, os.path.join(a.out_dir, f"lifetimes_F_magphon_together_{tag}"), a.pdf)
 
 
+def make_G(data, mats, sigma, a):
+    """G: ONLY the relativistic (magnon-number non-conserving) rates, one panel per material with its own axes (the Fe and Ni rates differ by orders of
+    magnitude), linear energy axis (the events lie at the soft end of the spectrum). Phonons: small translucent green circles; magnons: larger purple triangles on top.
+    Legend above the panels, the number of modes in the empty upper-right corner of each panel; rates below --gmin_rel_only are not shown (negative rates cannot be
+    drawn on a log axis, their number is printed)."""
+    CUT["gmin_rel"] = a.gmin_rel_only
+    tag = f"N{a.N}_s{sigma:g}"
+    fig, axs = plt.subplots(1, len(mats), figsize=(11 / 2.52, 7.5 / 2.52 * a.hscale))
+    axs = np.atleast_1d(axs)
+    for i, (ax, m) in enumerate(zip(axs, mats)):
+        df = data[m]; lo, hi, Emax, cnt = [], [], 0.0, []
+        for part, s_, al, z in (("phonon", a.size_rel, a.alpha_rel_only * 0.6, 2), ("magnon", a.size_rel * 2.2, a.alpha_rel_only, 3)):
+            k = keep(df, part, "rel")
+            nneg = int(((df.particle == part) & (df.E > E_MIN) & (df["rel"] < 0)).sum())
+            if k.any():
+                ax.scatter(df.E[k], df["rel"][k], marker=PART[part][1], s=s_, color=RCOL[part], alpha=al, linewidths=0, zorder=z, rasterized=True)
+                lo.append(df["rel"][k].min()); hi.append(df["rel"][k].max()); Emax = max(Emax, df.E[k].max()); cnt.append(f"{int(k.sum())} {PART[part][0]}")
+            if nneg:
+                print(f"sigma={sigma:g} {NAME[m]} {PART[part][0]}: {nneg} modes with a negative relativistic rate (not drawn)")
+        ax.set_yscale("log")
+        if (a.line_E1 or a.line_E2) and lo:
+            kk = keep(df, "phonon", "rel") | keep(df, "magnon", "rel")
+            E0, g0 = (a.Eref, a.gref) if a.gref is not None else (float(df.E[kk].median()), float(df["rel"][kk].median()))
+            add_power_lines(ax, E0, g0, E_MIN, Emax, a)
+        if lo:
+            ax.set_ylim(YLIM["min"] if YLIM["min"] is not None else min(lo) / 3, YLIM["max"] if YLIM["max"] is not None else max(hi) * 6); ax.set_xlim(E_MIN - 1, Emax * 1.04)
+            ax.text(0.97, 0.97, "\n".join(cnt), transform=ax.transAxes, ha="right", va="top", fontsize=6.5, color="0.25")
+        ax.grid(True, which="major", ls=":", alpha=0.4)
+        ax.set_title(f"({'ab'[i]}) {NAME[m]}", fontsize=8, loc="left", pad=3)
+        ax.set_xlabel("Energy (meV)")
+    axs[0].set_ylabel(r"Relativistic rate $\gamma_{\mathrm{rel}}$ (ps$^{-1}$)")
+    hs = [plt.Line2D([], [], ls="", marker=PART[p][1], color=RCOL[p], markersize=5, label=PART[p][0]) for p in ("phonon", "magnon")]
+    hs += [plt.Line2D([], [], color="k", ls=ls, lw=1.0, label=rf"$\propto E^{n}$") for n, ls, on in ((1, "-", a.line_E1), (2, "--", a.line_E2)) if on]
+    fig.legend(handles=hs, loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=len(hs), frameon=False, fontsize=7, handletextpad=0.2, columnspacing=1.5)
+    finish(fig, os.path.join(a.out_dir, f"lifetimes_G_relativistic_only_{tag}"), a.pdf)
+
+
+def print_means(df, name, sigma):
+    """mean scattering rates of every set (particle x channel): over ALL modes with E > E_MIN (zeros included: the average relaxation rate of the
+    spectrum) and over the modes that are drawn (positive, above the plot floors); the median of the drawn ones, and their number"""
+    print(f"sigma={sigma:g} {name}: mean scattering rates (ps^-1)")
+    print(f"    {'set':<28}{'modes':>9}{'mean (all)':>13}{'drawn':>9}{'mean (drawn)':>14}{'median (drawn)':>16}{'max':>11}")
+    for part in ("magnon", "phonon"):
+        for ch, lab in (("cons", "conserving"), ("rel", "relativistic")):
+            allm = (df.particle == part) & (df.E > E_MIN)
+            k = keep(df, part, ch)
+            v = df[ch][k]
+            ma = df[ch][allm].mean() if allm.any() else float("nan")
+            print(f"    {PART[part][0] + ', ' + lab:<28}{int(allm.sum()):>9}{ma:>13.4g}{int(k.sum()):>9}{(v.mean() if len(v) else float('nan')):>14.4g}"
+                  f"{(v.median() if len(v) else float('nan')):>16.4g}{(v.max() if len(v) else float('nan')):>11.3g}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--conv", nargs="+", default="Outputs/convergence_rel/conv_rel_20261112", help="scan folder with the runs (any scan holding N=--N runs at --T)")
@@ -284,19 +358,32 @@ def main():
     ap.add_argument("--e2_Ni", nargs=2, type=float, default=GUIDE["e2"]["fccNi"], metavar=("LO", "HI"), help="meV window of the E^2 line for Ni")
     ap.add_argument("--alpha", type=float, default=0.04, help="marker alpha")
     ap.add_argument("--alpha_rel", type=float, default=0.35, help="marker alpha of the (sparse) relativistic points")
-    ap.add_argument("--size", type=float, default=2.0, help="marker size (pt^2) of the F layout")
+    ap.add_argument("--size", type=float, default=0.6, help="marker size (pt^2) of the F layout")
     ap.add_argument("--Eref", type=float, default=100.0, help="meV: the E^1 / E^2 reference lines of variant F (log-log) pass through the conserving-magnon median here")
     ap.add_argument("--xmin", type=float, default=E_MIN, help="left limit (meV) of the energy axis, linear and log-log; default = E_MIN, the lower energy cut of the plot (points below it are not drawn)")
     ap.add_argument("--all", action="store_true", help="also write the layout variants A-E (default: only F)")
-    ap.add_argument("--ref_lines", action="store_true", help="E^1 / E^2 reference lines in the log-log version of F (default: off)")
+    ap.add_argument("--ref_lines", action="store_true", help="same as --line_E1 --line_E2 (kept for compatibility)")
+    ap.add_argument("--line_E1", action="store_true", help="draw a gamma ~ E line (solid, black) in layout F / G (linear and log-log), through the anchor point (see --Eref, --gref)")
+    ap.add_argument("--line_E2", action="store_true", help="draw a gamma ~ E^2 line (dashed, black) likewise")
+    ap.add_argument("--gref", type=float, default=None, metavar="G", help="rate (ps^-1) at --Eref the E^1 / E^2 lines pass through; default: the median of the conserving magnon rates within +-20%% of --Eref (layout G: the median of the drawn relativistic points)")
+    ap.add_argument("--line_range", nargs=2, type=float, default=None, metavar=("LO", "HI"), help="energy range (meV) of the E^1 / E^2 lines (default: the whole energy axis)")
     ap.add_argument("--guides", action="store_true", help="draw the E^1 / E^2 guide lines (default: off)")
+    ap.add_argument("--rel_only", action="store_true", help="only the relativistic (non-conserving) rates, layout G: one panel per material with its own axes, linear energy axis")
+    ap.add_argument("--size_rel", type=float, default=3.0, help="marker size (pt^2) of the --rel_only figure")
+    ap.add_argument("--alpha_rel_only", type=float, default=0.8)
+    ap.add_argument("--gmin_rel_only", type=float, default=1e-13, help="rate floor (ps^-1) of the --rel_only figure")
+    ap.add_argument("--hscale", type=float, default=0.75, help="figure height of layout F / G relative to the old one (8 cm / 7.5 cm); 0.75 = a quarter less vertical, 1 = as before")
+    ap.add_argument("--ymin", type=float, default=None, help="lower y limit (ps^-1) of every panel (default: automatic)")
+    ap.add_argument("--ymax", type=float, default=None, help="upper y limit (ps^-1) of every panel (default: automatic)")
     ap.add_argument("--no_rel", action="store_true", help="leave out the relativistic (non-conserving) rates in variant F")
     ap.add_argument("--no_pdf", action="store_true", help="PNG only (default: PNG + vector PDF)")
     ap.add_argument("--gmin", type=float, default=CUT["gmin"], help="drop rates below this (ps^-1)")
     ap.add_argument("--gmin_rel", type=float, default=CUT["gmin_rel"], help="floor (ps^-1) for the relativistic rates (they are orders of magnitude smaller than the conserving ones)")
     ap.add_argument("--plow", type=float, default=CUT["plow"], help="also drop the lowest PLOW percent of every particle/channel set (outliers)")
     a = ap.parse_args()
-    a.pdf = not a.no_pdf; CUT.update(gmin=a.gmin, plow=a.plow, gmin_rel=a.gmin_rel); GUIDE.update(on=a.guides, e1=tuple(a.e1), e2={"bccFe": tuple(a.e2_Fe), "fccNi": tuple(a.e2_Ni)}); a.E0 = None
+    a.pdf = not a.no_pdf
+    if a.ref_lines: a.line_E1 = a.line_E2 = True
+    CUT.update(gmin=a.gmin, plow=a.plow, gmin_rel=a.gmin_rel); YLIM.update(min=a.ymin, max=a.ymax); GUIDE.update(on=a.guides, e1=tuple(a.e1), e2={"bccFe": tuple(a.e2_Fe), "fccNi": tuple(a.e2_Ni)}); a.E0 = None
     style(); os.makedirs(a.out_dir, exist_ok=True)
     runs = find_runs(a.conv, a.N, a.T)
     avail = sorted({s for (m, s) in runs if all((mm, s) in runs for mm in MATS)})
@@ -313,7 +400,11 @@ def main():
             n_rel = int(((data[m].rel > 0) & (data[m].particle == "phonon")).sum() + ((data[m].rel > 0) & (data[m].particle == "magnon")).sum())
             sl = ", ".join(f"E^{n} window {guide_win(data[m], n)[0]:g}-{guide_win(data[m], n)[1]:g} meV: free slope {guide_fit(data[m], n, *guide_win(data[m], n))[1]:.2f}" for n in (1, 2))
             print(f"sigma={s:g} {NAME[m]}: conserving magnon log-log slope  ({sl})")
+            print_means(data[m], NAME[m], s)
             print(f"sigma={s:g} {NAME[m]}: relativistic column {'present' if has_rel else 'absent'}, {n_rel} modes with non-zero relativistic rate")
+        if a.rel_only:
+            make_G(data, MATS, s, a)
+            continue
         for lg in (False, True):          # linear-x and log-log version of every layout
             LOGX["on"] = lg
             if a.all:

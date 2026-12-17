@@ -28,14 +28,16 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import modeT_lib as ml
 
 ap = argparse.ArgumentParser()
-ap.add_argument("--run", default="Outputs/dynamics/dyn_20261112/N40_s0.1_on")
-ap.add_argument("--twotm", default="Outputs/dynamics/dyn_20261112/temperature_evolution_bte_output.csv")
-ap.add_argument("--out", default="Outputs/dynamics/dyn_20261112/figures_triple")
-ap.add_argument("--size", type=float, nargs=2, default=[16/2.54, 3.3], metavar=("W", "H"), help="figure size in inches (16 cm wide)")
-ap.add_argument("--scatter_times", type=float, nargs="+", default=[0, 5, 50, 100, 250])
-ap.add_argument("--band_times", type=float, nargs="+", default=[0, 1, 2, 5, 10, 20, 30, 40, 50, 75, 100, 250])
+ap.add_argument("--run", default="Outputs/dynamics_1ns_rel/N40_s0.1_on")
+ap.add_argument("--twotm", default="Outputs/twotemp/evolution_bccFe_exact.csv")
+ap.add_argument("--out", default="Outputs/dynamics_1ns_rel/figures_triple")
+ap.add_argument("--size", type=float, nargs=2, default=[16/2.54, 3.0], metavar=("W", "H"), help="figure size in inches (16 cm wide)")
+ap.add_argument("--scatter_times", type=float, nargs="+", default=[0, 5, 50, 200, 1000])
+ap.add_argument("--band_times", type=float, nargs="+", default=[0, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000])
 ap.add_argument("--band_fraction", type=float, default=0.35, help="fraction of the band-panel height taken by one curve (larger = closer curves)")
-ap.add_argument("--band_lw", type=float, default=2.0)
+ap.add_argument("--band_lw", type=float, default=1.5)
+ap.add_argument("--S", type=float, default=1.1, help="spin S per cell for the Boltzmann magnetization change dM/M0 = (N(0)-N)/(n_q S) (bcc Fe: 1.1)")
+ap.add_argument("--lw_scale", type=float, default=0.75, help="factor applied to the line widths of the left column (a-d)")
 ap.add_argument("--npath", type=int, default=160)
 ap.add_argument("--smooth_T", type=float, default=0.07, help="Gaussian smoothing of the mode temperature along the path (units of 2 pi/a)")
 ap.add_argument("--ecut", type=float, default=0.2)
@@ -74,6 +76,8 @@ def add_dual_framework_legends(ax):
 
 # ------------------------------------------------------------------ data
 tm = pd.read_csv(a.twotm).dropna()
+if "t_ps" in tm.columns:                                     # output of python/twotemp_2TM.py (evolution_<material>_<model>.csv)
+    tm = tm.rename(columns={"t_ps": "Time(ps)", "Tm_K": "Tm(K)", "Tp_K": "Tp(K)", "dM_over_M0": "M/M0"})
 obs = pd.read_csv(os.path.join(a.run, "observables_dynamics.txt"), sep=r"\s+")
 if tm["Time(ps)"].iloc[-1] < obs.Time_ps.iloc[-1]:           # 2TM ends before the Boltzmann run: its (saturated) last values are held constant up to the end of the run
     print(f"2TM ends at {tm['Time(ps)'].iloc[-1]:g} ps, continued with its last values to {obs.Time_ps.iloc[-1]:g} ps")
@@ -84,7 +88,7 @@ pf = os.path.join(a.run, "params.txt")
 if os.path.exists(pf):
     for line in open(pf):
         if line.startswith("N="):
-            n_q = int(line.strip().split("=")[1]) ** 3
+            n_q = int(line.split()[0].split("=")[1]) ** 3              # "N=12" or "N=12 magmag=on ..."
 raw = ml.load(a.run)
 Zs, Zb = ml.resample(raw, a.scatter_times), ml.resample(raw, a.band_times)
 sel_s, sel_b = ml.pick(Zs, a.scatter_times), ml.pick(Zb, a.band_times)
@@ -96,6 +100,18 @@ Tm_s = {i: ml.magnon_T(Zs, i, a.ecut) for i in sel_s}
 Tp_s = {i: ml.phonon_T(Zs, i, a.ecut) for i in sel_s}
 Tm_b = {i: path.temperature(ml.magnon_T(Zb, i, a.ecut)[0], smooth=a.smooth_T) for i in sel_b}
 tag = lambda z, i: f"{z['time_ps'][i]:g} ps"
+
+def ref_state(i):
+    """thermal reference state of snapshot i: (T*_m, mu_m, T*_p) of the global fit at that time (panels a, c)"""
+    t = Zs["time_ps"][i]
+    return tuple(float(np.interp(t, obs.Time_ps, obs[c])) for c in ("T_mag_fit_K", "mu_mag_meV", "T_phon_fit_K"))
+
+
+def ref_mag(x, i):
+    """mu = 0 mode temperature of a Bose distribution with (T*, mu*):  T_ref(E) = T* E / (E - mu*)"""
+    Ts, mu, _ = ref_state(i); E = np.linspace(max(np.nanmin(x), mu * 1.002 + 1e-6), np.nanmax(x), 500)
+    return E, Ts * E / (E - mu)
+
 
 def build(mid):
     # ------------------------------------------------------------------ layout
@@ -112,13 +128,13 @@ def build(mid):
     axT.plot(tm["Time(ps)"], tm["Tp(K)"], ls=DASH_2TM, color=PH, lw=1.1, zorder=3)
     axT.plot(obs.Time_ps, obs.T_mag_fit_K, ls="-", color=MAG, lw=1.2, zorder=4)
     axT.plot(obs.Time_ps, obs.T_phon_fit_K, ls="-", color=PH, lw=1.2, zorder=4)
-    axT.set_ylabel(r"Temperature $T$ (K)")
+    axT.set_ylabel("Temperature (K)")
     add_dual_framework_legends(axT)
     # (b) magnetization change in percent
     if "M/M0" in tm.columns:
         axM.plot(tm["Time(ps)"], tm["M/M0"] * 100.0, ls=DASH_2TM, color=NEUT, lw=1.1, zorder=3)
     if n_q:
-        axM.plot(obs.Time_ps, -100.0 * (obs.N_mag - obs.N_mag.iloc[0]) / n_q, ls="-", color=NEUT, lw=1.2, zorder=4)
+        axM.plot(obs.Time_ps, -100.0 * (obs.N_mag - obs.N_mag.iloc[0]) / (n_q * a.S), ls="-", color=NEUT, lw=1.2, zorder=4)
     axM.axhline(0, color="0.80", lw=0.5, zorder=0)
     axM.set_ylabel(r"$\Delta M / M_0$ (%)")
     # (c) chemical potential (the 2TM has none: mu_m = 0)
@@ -130,6 +146,10 @@ def build(mid):
         plt.setp(t.get_xticklabels(), visible=False)
     for t in (axT, axM, axU):
         t.set_xlim(-0.05 * obs.Time_ps.max(), 1.05 * obs.Time_ps.max())      # room on both sides of the curves
+
+    for t in (axT, axM, axU):
+        for ln in t.lines:
+            ln.set_linewidth(ln.get_linewidth() * a.lw_scale)
 
     # (d) energy vs mode temperature, stacked in time
     ns = len(sel_s)
@@ -152,18 +172,16 @@ def build(mid):
         host = axE[j]
         pe, pT = Tp_s[i]
         if mid == "combined":
-            host.scatter(x, y, s=0.6, alpha=0.3, color=MAG, linewidths=0, rasterized=True)
-            host.scatter(pe, pT, s=0.6, alpha=0.3, color=PH, linewidths=0, rasterized=True)
-            host.hlines(np.nanmean(y), np.nanmin(x), np.nanmax(x), color=MAG, lw=1.0, linestyles=(0, (1, 1.6)), zorder=5)
-            host.hlines(np.nanmean(pT), np.nanmin(pe), np.nanmax(pe), color=PH, lw=1.0, linestyles=(0, (1, 1.6)), zorder=5)
+            host.scatter(x, y, s=0.6, alpha=(1.0 if j == ns - 1 else 0.16), color=MAG, linewidths=0, rasterized=True)
+            host.scatter(pe, pT, s=0.6, alpha=0.16, color=PH, linewidths=0, rasterized=True)
+            host.plot(*ref_mag(x, i), color=MAG, lw=0.7, ls=(0, (1, 1.6)), alpha=0.8, zorder=6)
         elif mid == "side":
-            host.scatter(x, y, s=0.6, alpha=0.3, color=MAG, linewidths=0, rasterized=True)
-            host.hlines(np.nanmean(y), np.nanmin(x), np.nanmax(x), color=NEUT, lw=0.9, linestyles=(0, (1, 1.6)), zorder=5)
-            axP[j].scatter(pe, pT, s=0.6, alpha=0.3, color=PH, linewidths=0, rasterized=True)
-            axP[j].hlines(np.nanmean(pT), np.nanmin(pe), np.nanmax(pe), color=NEUT, lw=0.9, linestyles=(0, (1, 1.6)), zorder=5)
+            host.scatter(x, y, s=0.6, alpha=(1.0 if j == ns - 1 else 0.16), color=MAG, linewidths=0, rasterized=True)
+            host.plot(*ref_mag(x, i), color=NEUT, lw=0.7, ls=(0, (1, 1.6)), alpha=0.8, zorder=6)
+            axP[j].scatter(pe, pT, s=0.6, alpha=0.16, color=PH, linewidths=0, rasterized=True)
         else:
-            host.scatter(x, y, s=0.6, alpha=0.3, color=MAG, linewidths=0, rasterized=True)
-            host.hlines(np.nanmean(y), np.nanmin(x), np.nanmax(x), color=NEUT, lw=0.9, linestyles=(0, (1, 1.6)), zorder=5)
+            host.scatter(x, y, s=0.6, alpha=(1.0 if j == ns - 1 else 0.16), color=MAG, linewidths=0, rasterized=True)
+            host.plot(*ref_mag(x, i), color=NEUT, lw=0.7, ls=(0, (1, 1.6)), alpha=0.8, zorder=6)
         host.set_ylim(lo - pad, hi + pad)
         (axP[j] if mid == "side" else host).text(0.97, 0.5, tag(Zs, i), transform=(axP[j] if mid == "side" else host).transAxes, ha="right", va="center", fontsize=6.5)
         for ax_ in ([host] + ([axP[j]] if mid == "side" else [])):
