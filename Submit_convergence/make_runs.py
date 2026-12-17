@@ -17,6 +17,7 @@ import os
 MESHES = {
     "bccFe": {12: "Inputs/bccFe/combined_band_12x12x12.h5", 20: "Inputs/bccFe/combined_band_20x20x20.h5", 40: "Inputs/bccFe/grid_40x40x40.h5"},
     "fccNi": {20: "Inputs/fccNi/combined_20x20x20_fccNi.h5", 32: "Inputs/fccNi/combined_32x32x32_fccNi.h5", 40: "Inputs/fccNi/combined_40x40x40_fccNi.h5"},
+    "CrI3": {12: "Inputs/CrI3/grid_12x12x12.h5", 25: "Inputs/CrI3/grid_25x25x25.h5", 32: "Inputs/CrI3/grid_32x32x32.h5"},   # same cell as the Jij / tensor frame (PHONONS2); combined_band_20x20x20.h5 is a different cell: NOT usable       # two magnetic sublattices: bare lifetimes in the eigenmode basis (theory/bare_lifetimes.tex)
 }
 PH3_FC3 = "Inputs/bccFe/PH3/fc3.hdf5"
 # starting point of anticipated_fraction (channel-buffer share of N^2 n_mag^2 n_ph 3) at smearing 0.1; scaled with the smearing and
@@ -50,6 +51,8 @@ for m in a.materials:
     for s in a.smearings:
       for T in temps:
             frac = min(1.0, MEM_BUDGET_GB * 1e9 / (36.0 * 9.0 * float(n) ** 6), FRAC0.get(n, 0.03) * max(1.0, s / 0.1))
+            if m == "CrI3":      # n_mag^2 n_ph = 96 instead of 9 channel slots per (path, grid) pair; the run script raises the fraction on overflow
+                frac = min(0.5, 0.03 * max(1.0, s / 0.2))
             rows.append(dict(id=len(rows), run=f"{m}_N{n}_s{s:g}" + (f"_T{T:g}K" if len(temps) > 1 else ""), material=m, N=n, mesh=MESHES[m][n],
                              smearing=s, frac0=round(frac, 5), phph=int(m == "bccFe" and not a.no_phph), fc3=PH3_FC3 if m == "bccFe" else "", T=T))
 root = os.path.join(a.root, a.tag)
