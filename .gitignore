@@ -1,14 +1,24 @@
-cat << 'EOF' > .gitignore
-# Build directory
 build/
-
-# Compiled executables and objects
 *.out
 *.o
 *.a
 spinphony_run
-
-# IDE folders (optional, for later)
 .vscode/
 .idea/
-EOF
+__pycache__/
+*.pyc
+Outputs/
+Inputs/**/*.h5
+Inputs/**/*.hdf5
+Inputs/**/*.yaml
+Inputs/**/*.zip
+Inputs/**/*_displacement.csv
+Inputs/**/*lifetimes_fullBZ*
+Inputs/fccNi/combined_*
+*.npz
+*.bak*
+.DS_Store
+/*.png
+/*.pdf
+/*.csv
+/*.h5
